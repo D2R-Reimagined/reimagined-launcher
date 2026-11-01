@@ -260,7 +260,8 @@ public static class PluginsService
 
         try
         {
-            ZipFileService.ExtractToDirectory(zipPath, tempDirectory, overwriteFiles: true);
+            ZipPermissionSanitizer.StripUnixPermissions(zipPath);
+            ZipFile.ExtractToDirectory(zipPath, tempDirectory, overwriteFiles: true);
 
             var pluginInfoPaths = Directory.GetFiles(tempDirectory, PluginInfoFileName, SearchOption.AllDirectories);
             if (pluginInfoPaths.Length == 0)
@@ -346,7 +347,8 @@ public static class PluginsService
 
         try
         {
-            ZipFileService.ExtractToDirectory(zipPath, tempDirectory, overwriteFiles: true);
+            ZipPermissionSanitizer.StripUnixPermissions(zipPath);
+            ZipFile.ExtractToDirectory(zipPath, tempDirectory, overwriteFiles: true);
 
             var pluginInfoPaths = Directory.GetFiles(tempDirectory, PluginInfoFileName, SearchOption.AllDirectories);
             if (pluginInfoPaths.Length == 0)
