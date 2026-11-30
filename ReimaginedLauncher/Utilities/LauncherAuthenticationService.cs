@@ -37,10 +37,17 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
     public event EventHandler? SessionChanged;
 
     internal Func<AppSettings, Task> SaveSettingsAsync { get; set; } = SettingsManager.SaveAsync;
+    internal Func<string, CancellationToken, Task<string?>> ReadScopedRefreshTokenAsync { get; set; }
+        = ScopedRefreshTokenStore.ReadAsync;
+    internal Func<string, string?, CancellationToken, Task> WriteScopedRefreshTokenAsync { get; set; }
+        = ScopedRefreshTokenStore.WriteAsync;
     internal Action<Uri> BrowserOpener { get; set; } = OpenBrowser;
 
     public ReimaginedUserResponse? CurrentUser => _session?.User;
     public bool IsSignedIn => CurrentUser is not null;
+
+    private bool UsesProductionSettingsToken => IsProductionApiOrigin(apiClient.BaseAddress);
+    private string ApiOriginKey => GetApiOriginKey(apiClient.BaseAddress);
 
     public void BindSettings(AppSettings settings)
     {
@@ -53,7 +60,7 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
         CancellationToken cancellationToken = default)
     {
         BindSettings(settings);
-        if (string.IsNullOrWhiteSpace(settings.D2RReimaginedRefreshToken))
+        if (string.IsNullOrWhiteSpace(await GetStoredRefreshTokenAsync(settings, cancellationToken)))
         {
             return;
         }
@@ -73,7 +80,7 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
             return currentSession.User;
         }
 
-        if (!string.IsNullOrWhiteSpace(settings.D2RReimaginedRefreshToken))
+        if (!string.IsNullOrWhiteSpace(await GetStoredRefreshTokenAsync(settings, cancellationToken)))
         {
             try
             {
@@ -223,7 +230,7 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
         }
 
         var settings = _settings;
-        if (settings is null || string.IsNullOrWhiteSpace(settings.D2RReimaginedRefreshToken))
+        if (settings is null || string.IsNullOrWhiteSpace(await GetStoredRefreshTokenAsync(settings, cancellationToken)))
         {
             return null;
         }
@@ -238,20 +245,22 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
             }
 
             settings = _settings;
-            if (settings is null || string.IsNullOrWhiteSpace(settings.D2RReimaginedRefreshToken))
+            var refreshToken = settings is null
+                ? null
+                : await GetStoredRefreshTokenAsync(settings, cancellationToken);
+            if (settings is null || string.IsNullOrWhiteSpace(refreshToken))
             {
                 return null;
             }
 
             var refreshed = await apiClient.RefreshLauncherSessionAsync(
-                settings.D2RReimaginedRefreshToken,
+                refreshToken,
                 cancellationToken);
             if (refreshed is null)
             {
                 var hadSession = _session is not null;
                 _session = null;
-                settings.D2RReimaginedRefreshToken = null;
-                await SaveSettingsAsync(settings);
+                await SaveStoredRefreshTokenAsync(settings, null, CancellationToken.None);
                 if (hadSession)
                 {
                     SessionChanged?.Invoke(this, EventArgs.Empty);
@@ -390,7 +399,7 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
         await _sessionLock.WaitAsync(cancellationToken);
         try
         {
-            var refreshToken = settings.D2RReimaginedRefreshToken;
+            var refreshToken = await GetStoredRefreshTokenAsync(settings, cancellationToken);
             try
             {
                 if (!string.IsNullOrWhiteSpace(refreshToken))
@@ -401,8 +410,7 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
             finally
             {
                 _session = null;
-                settings.D2RReimaginedRefreshToken = null;
-                await SaveSettingsAsync(settings);
+                await SaveStoredRefreshTokenAsync(settings, null, CancellationToken.None);
                 SessionChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -417,11 +425,51 @@ public sealed class LauncherAuthenticationService(ReimaginedApiHttpClient apiCli
         _session = session;
         if (_settings is not null)
         {
-            _settings.D2RReimaginedRefreshToken = session.RefreshToken;
-            await SaveSettingsAsync(_settings);
+            await SaveStoredRefreshTokenAsync(_settings, session.RefreshToken, CancellationToken.None);
         }
 
         SessionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private Task<string?> GetStoredRefreshTokenAsync(AppSettings settings, CancellationToken cancellationToken)
+    {
+        if (UsesProductionSettingsToken)
+        {
+            return Task.FromResult(settings.D2RReimaginedRefreshToken);
+        }
+
+        return ReadScopedRefreshTokenAsync(ApiOriginKey, cancellationToken);
+    }
+
+    private async Task SaveStoredRefreshTokenAsync(
+        AppSettings settings,
+        string? refreshToken,
+        CancellationToken cancellationToken)
+    {
+        if (UsesProductionSettingsToken)
+        {
+            settings.D2RReimaginedRefreshToken = refreshToken;
+            await SaveSettingsAsync(settings);
+            return;
+        }
+
+        await WriteScopedRefreshTokenAsync(ApiOriginKey, refreshToken, cancellationToken);
+    }
+
+    internal static string GetApiOriginKey(Uri baseAddress)
+    {
+        return baseAddress
+            .GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped)
+            .TrimEnd('/')
+            .ToLowerInvariant();
+    }
+
+    internal static bool IsProductionApiOrigin(Uri baseAddress)
+    {
+        return string.Equals(
+            GetApiOriginKey(baseAddress),
+            GetApiOriginKey(ReimaginedApiHttpClient.ProductionApiBaseAddress),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static Uri CreateAuthorizationUri(

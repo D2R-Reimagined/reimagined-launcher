@@ -26,10 +26,11 @@ public sealed record LadderBundleDownloadProgress(
 public sealed partial class ReimaginedApiHttpClient
 {
     private const string ApiBaseAddressEnvironmentVariable = "D2R_REIMAGINED_API_BASE_URL";
+    internal static readonly Uri ProductionApiBaseAddress = new("https://api.d2r-reimagined.com/");
 #if DEBUG
     private static readonly Uri DefaultApiBaseAddress = new("http://localhost:5000/");
 #else
-    private static readonly Uri DefaultApiBaseAddress = new("https://api.d2r-reimagined.com/");
+    private static readonly Uri DefaultApiBaseAddress = ProductionApiBaseAddress;
 #endif
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
@@ -46,7 +47,7 @@ public sealed partial class ReimaginedApiHttpClient
     public ReimaginedApiHttpClient(HttpClient httpClient)
     {
         _httpClient = httpClient;
-        _httpClient.BaseAddress = ResolveApiBaseAddress();
+        _httpClient.BaseAddress ??= ResolveApiBaseAddress();
         // A client-wide timeout also caps how long a response body may take to
         // read, which a package download cannot live with. Every short call
         // below sets its own deadline instead.
