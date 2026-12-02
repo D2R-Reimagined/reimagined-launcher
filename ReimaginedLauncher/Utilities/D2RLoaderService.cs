@@ -222,11 +222,6 @@ public static partial class D2RLoaderService
         bool allowMissingLoader,
         out string? reason)
     {
-        if (loaderType != HttpClients.Models.LadderLoaderType.ReimaginedLoader)
-        {
-            return CanUseOnlineExperience(profile, out reason);
-        }
-
         if (profile.Type == InstallationType.D2RMM)
         {
             reason = "The Ladder experience is not available for D2RMM profiles.";
@@ -241,10 +236,18 @@ public static partial class D2RLoaderService
 
         if (!allowMissingLoader)
         {
-            var problem = LocalD2rdsRigService.ReimaginedLoaderProblem(profile.InstallDirectory!);
-            if (problem is not null)
+            if (loaderType == HttpClients.Models.LadderLoaderType.ReimaginedLoader)
             {
-                reason = problem;
+                var problem = LocalD2rdsRigService.ReimaginedLoaderProblem(profile.InstallDirectory!);
+                if (problem is not null)
+                {
+                    reason = problem;
+                    return false;
+                }
+            }
+            else if (!IsInstalled(profile.InstallDirectory))
+            {
+                reason = "D2RLoader.exe was not found beside D2R.exe.";
                 return false;
             }
         }
