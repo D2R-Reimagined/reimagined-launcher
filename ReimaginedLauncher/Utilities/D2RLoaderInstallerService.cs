@@ -38,6 +38,27 @@ public sealed class D2RLoaderInstallerService
     public static string ExecutableName(LadderLoaderType kind) =>
         kind == LadderLoaderType.ReimaginedLoader ? ReimaginedHostExecutableName : LoaderExecutableName;
 
+    internal static bool ShouldPromptForInstall(
+        string? installDirectory,
+        LaunchExperience experience,
+        LadderLoaderType? ladderLoaderType = null,
+        bool hasPinnedLadderLoader = false)
+    {
+        if (experience is not (LaunchExperience.Online or LaunchExperience.Ladder))
+        {
+            return false;
+        }
+
+        if (experience == LaunchExperience.Ladder
+            && (ladderLoaderType != LadderLoaderType.D2RLoader || hasPinnedLadderLoader))
+        {
+            return false;
+        }
+
+        return InstallDirectoryValidator.IsValidInstallDirectory(installDirectory)
+               && !D2RLoaderService.IsInstalled(installDirectory);
+    }
+
     public D2RLoaderInstallerService(HttpClient httpClient)
     {
         _httpClient = httpClient;
@@ -419,7 +440,7 @@ public sealed class D2RLoaderInstallerService
             return false;
         }
 
-        var installed = FileVersionInfo.GetVersionInfo(loaderPath).FileVersion;
+        var installed = D2RLoaderService.ReadFileVersion(loaderPath);
         return LadderBundleService.TryParseVersionCore(installed, out var current) && current >= minimum;
     }
 

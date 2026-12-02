@@ -239,6 +239,110 @@ public sealed class D2RLoaderInstallerServiceTests : IDisposable
             GameLauncherService.BuildReimaginedLoaderArguments("/games/d2r", "-mod ReimaginedLadder -txt", includeGameDir: false));
     }
 
+    [Fact]
+    public void ShouldPromptForInstallReturnsFalseWhenD2RLoaderIsAlreadyInstalled()
+    {
+        var installDirectory = CreateInstallDirectory();
+        File.WriteAllText(Path.Combine(installDirectory, "D2RLoader.exe"), "installed-loader");
+
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Online));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            LadderLoaderType.D2RLoader,
+            hasPinnedLadderLoader: false));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            LadderLoaderType.D2RLoader,
+            hasPinnedLadderLoader: true));
+    }
+
+    [Fact]
+    public void ShouldPromptForInstallOnlyPromptsWhenMissingAndUnpinned()
+    {
+        var installDirectory = CreateInstallDirectory();
+
+        Assert.True(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Online));
+        Assert.True(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            LadderLoaderType.D2RLoader,
+            hasPinnedLadderLoader: false));
+
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Offline));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            LadderLoaderType.ReimaginedLoader,
+            hasPinnedLadderLoader: false));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            LadderLoaderType.D2RLoader,
+            hasPinnedLadderLoader: true));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            installDirectory,
+            LaunchExperience.Ladder,
+            ladderLoaderType: null,
+            hasPinnedLadderLoader: false));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            null,
+            LaunchExperience.Online));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            string.Empty,
+            LaunchExperience.Online));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(
+            Path.Combine(_testDirectory, "missing-game"),
+            LaunchExperience.Online));
+    }
+
+    [Fact]
+    public void CanUseLadderLoaderHonorsAllowMissingLoaderForD2RLoader()
+    {
+        var installDirectory = CreateInstallDirectory();
+        var profile = new InstallationProfile
+        {
+            Type = InstallationType.BattleNet,
+            InstallDirectory = installDirectory
+        };
+
+        Assert.True(D2RLoaderService.CanUseLadderLoader(
+            profile,
+            LadderLoaderType.D2RLoader,
+            allowMissingLoader: true,
+            out var allowedReason));
+        Assert.Null(allowedReason);
+
+        Assert.False(D2RLoaderService.CanUseLadderLoader(
+            profile,
+            LadderLoaderType.D2RLoader,
+            allowMissingLoader: false,
+            out var blockedReason));
+        Assert.Equal("D2RLoader.exe was not found beside D2R.exe.", blockedReason);
+    }
+
+    [Fact]
+    public async Task InstallAsyncLeavesExistingLoaderUntouchedWithoutNetworkRequest()
+    {
+        var installDirectory = CreateInstallDirectory();
+        var loaderPath = Path.Combine(installDirectory, "D2RLoader.exe");
+        File.WriteAllText(loaderPath, "existing-1.3-loader");
+        var handler = new StaticResponseHandler("{}");
+        var service = new D2RLoaderInstallerService(new HttpClient(handler));
+
+        await service.InstallAsync(installDirectory);
+
+        Assert.Null(handler.RequestUri);
+        Assert.Equal("existing-1.3-loader", File.ReadAllText(loaderPath));
+    }
+
     private static byte[] PackedHostBytes()
     {
         var bytes = new byte[LocalD2rdsRigService.PackedHostMinimumBytes];

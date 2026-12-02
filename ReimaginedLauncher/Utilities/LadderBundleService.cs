@@ -999,6 +999,12 @@ public sealed class LadderBundleService(
         }
         else
         {
+            if (D2RLoaderService.IsInstalled(installDirectory))
+            {
+                throw new InvalidOperationException(
+                    $"D2RLoader {bundle.Compatibility.RequiredD2RLoaderVersion} or newer is required for this ladder, and automatic D2RLoader upgrades are disabled. Wait for a pinned loader build or update D2RLoader manually.");
+            }
+
             progress?.Report(new LadderBundleProgress(
                 $"Installing D2RLoader {bundle.Compatibility.RequiredD2RLoaderVersion}..."));
             await loaderInstaller.InstallAsync(

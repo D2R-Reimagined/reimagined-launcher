@@ -833,6 +833,30 @@ public sealed class LadderBundleServiceTests : IDisposable
         Assert.Contains(tampered.Problems, problem => problem.StartsWith("D2RLoader 1.3.1-beta", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task UnpinnedLadderDoesNotSilentlyUpgradeExistingD2RLoader()
+    {
+        var files = new[] { ("maps", "d2rl-maps.dll", "map-code"u8.ToArray()) };
+        var fixture = CreateBundle(
+            files,
+            files.Select(file => file.Item3).ToArray(),
+            requiredD2RLoaderVersion: "9.9.9");
+        File.WriteAllText(Path.Combine(_installDirectory, "D2R.exe"), "game");
+        var loaderPath = Path.Combine(_installDirectory, "D2RLoader.exe");
+        File.WriteAllText(loaderPath, "existing-1.3-loader");
+        var handler = new RoutingResponseHandler(fixture.Archive, []);
+        var service = new LadderBundleService(
+            new ReimaginedApiHttpClient(new HttpClient(handler)),
+            new D2RLoaderInstallerService(new HttpClient(handler)));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.InstallOrRepairAsync(_installDirectory, fixture.Descriptor));
+
+        Assert.Contains("automatic D2RLoader upgrades are disabled", exception.Message);
+        Assert.DoesNotContain(handler.Requests, uri => uri.Host.Contains("d2rloader.net", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("existing-1.3-loader", File.ReadAllText(loaderPath));
+    }
+
     private static readonly (string Id, string FileName, byte[] Content)[] ChangedFilesRelease =
     [
         ("maps", "d2rl-maps.dll", "map-code"u8.ToArray()),
@@ -1010,11 +1034,12 @@ public sealed class LadderBundleServiceTests : IDisposable
         byte[][] archivedContents,
         int schemaVersion = 2,
         IReadOnlyDictionary<string, string>? targetPaths = null,
-        bool withFiles = false)
+        bool withFiles = false,
+        string requiredD2RLoaderVersion = "0.0.0")
     {
         var bundleId = Guid.NewGuid();
         var ladderId = Guid.NewGuid();
-        var compatibility = new LadderBundleCompatibility("0.0.0", "0.0.0", "", "", "", "*");
+        var compatibility = new LadderBundleCompatibility("0.0.0", requiredD2RLoaderVersion, "", "", "", "*");
         var manifestFiles = signedFiles.Select(file =>
         {
             var isPlugin = file.FileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
