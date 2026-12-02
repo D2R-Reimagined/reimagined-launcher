@@ -202,8 +202,16 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         File.WriteAllBytes(Path.Combine(_install, "ReimaginedHostRunner.dll"), [0x4D, 0x5A]);
         Assert.Contains("ReimaginedRuntime.dll", LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
         File.WriteAllBytes(Path.Combine(_install, "ReimaginedRuntime.dll"), [0x4D, 0x5A]);
-        Assert.Contains("unpacked", LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
+        Assert.Contains("ReimaginedHost.rlpk", LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
 
+        // Sidecar layout (5 files): small ReimaginedHost.exe + packed ReimaginedHost.rlpk.
+        File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.rlpk"), new byte[512]);
+        Assert.Contains("incomplete", LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
+        File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+        Assert.Null(LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
+
+        // Legacy 4-file overlay layout (no sidecar, packed ReimaginedHost.exe) still passes.
+        File.Delete(Path.Combine(_install, "ReimaginedHost.rlpk"));
         File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.exe"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
         Assert.Null(LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
     }
@@ -216,7 +224,7 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
             Write("mods/Reimagined/d2rloader/plugins/" + plugin, "x");
         foreach (var name in LocalD2rdsRigService.ReimaginedLoaderFiles)
             File.WriteAllBytes(Path.Combine(_install, name), [0x4D, 0x5A]);
-        File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.exe"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+        File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
 
         // No D2RLoader.exe in the folder at all.
         Assert.False(File.Exists(Path.Combine(_install, "D2RLoader.exe")));

@@ -199,6 +199,36 @@ public sealed class D2RLoaderInstallerServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PinnedReimaginedLoaderSidecarInstallPlacesAllFiveFilesBesideD2RLoader()
+    {
+        var hostBytes = "MZstub"u8.ToArray();
+        var sidecarBytes = PackedHostBytes();
+        var archivePath = CreateBinaryArchive(
+            ("ReimaginedHost.exe", hostBytes),
+            ("ReimaginedHost.rlpk", sidecarBytes),
+            ("D2RRCore.dll", "MZcore"u8.ToArray()),
+            ("ReimaginedHostRunner.dll", "MZrunner"u8.ToArray()),
+            ("ReimaginedRuntime.dll", "MZruntime"u8.ToArray()));
+        var installDirectory = CreateInstallDirectory();
+        var pin = ReimaginedSidecarPin(archivePath, hostBytes, sidecarBytes, "MZcore"u8.ToArray(), "MZrunner"u8.ToArray(), "MZruntime"u8.ToArray());
+
+        Assert.True(D2RLoaderInstallerService.IsValidPin(pin, LadderLoaderType.ReimaginedLoader));
+        Assert.Equal(5, (await D2RLoaderInstallerService.GetPinnedMismatchesAsync(installDirectory, pin)).Count);
+
+        await new D2RLoaderInstallerService(new HttpClient()).InstallPinnedAsync(
+            installDirectory,
+            pin,
+            (path, _) => { File.Copy(archivePath, path); return Task.CompletedTask; },
+            expectedKind: LadderLoaderType.ReimaginedLoader);
+
+        Assert.Empty(await D2RLoaderInstallerService.GetPinnedMismatchesAsync(installDirectory, pin));
+        Assert.Null(LocalD2rdsRigService.ReimaginedLoaderProblem(installDirectory));
+
+        var smallSidecarPin = ReimaginedSidecarPin(archivePath, hostBytes, "tiny"u8.ToArray(), "MZcore"u8.ToArray(), "MZrunner"u8.ToArray(), "MZruntime"u8.ToArray());
+        Assert.False(D2RLoaderInstallerService.IsValidPin(smallSidecarPin, LadderLoaderType.ReimaginedLoader));
+    }
+
+    [Fact]
     public async Task LobbyBridgeConfigSwitchesBetweenBattleNetAndD2RLoaderModes()
     {
         var installDirectory = CreateInstallDirectory();
@@ -359,6 +389,23 @@ public sealed class D2RLoaderInstallerServiceTests : IDisposable
         new FileInfo(archivePath).Length,
         [
             new("ReimaginedHost.exe", Convert.ToHexString(SHA256.HashData(host)), host.Length),
+            new("D2RRCore.dll", Convert.ToHexString(SHA256.HashData(core)), core.Length),
+            new("ReimaginedHostRunner.dll", Convert.ToHexString(SHA256.HashData(runner)), runner.Length),
+            new("ReimaginedRuntime.dll", Convert.ToHexString(SHA256.HashData(runtime)), runtime.Length)
+        ],
+        DateTimeOffset.UtcNow,
+        "/ladders/id/loader/download",
+        LadderLoaderType.ReimaginedLoader);
+
+    private static LadderD2RLoaderResponse ReimaginedSidecarPin(
+        string archivePath, byte[] host, byte[] sidecar, byte[] core, byte[] runner, byte[] runtime) => new(
+        "0.1.0-2026-12-02-abc1234",
+        "ReimaginedLoader-0.1.0-2026-12-02-abc1234.zip",
+        Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archivePath))),
+        new FileInfo(archivePath).Length,
+        [
+            new("ReimaginedHost.exe", Convert.ToHexString(SHA256.HashData(host)), host.Length),
+            new("ReimaginedHost.rlpk", Convert.ToHexString(SHA256.HashData(sidecar)), sidecar.Length),
             new("D2RRCore.dll", Convert.ToHexString(SHA256.HashData(core)), core.Length),
             new("ReimaginedHostRunner.dll", Convert.ToHexString(SHA256.HashData(runner)), runner.Length),
             new("ReimaginedRuntime.dll", Convert.ToHexString(SHA256.HashData(runtime)), runtime.Length)
