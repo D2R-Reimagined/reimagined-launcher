@@ -61,7 +61,7 @@ internal sealed class P256EcdsaPublicKey : ECDsa
 
         var qx = ToInt(point.AsSpan(1, 32));
         var qy = ToInt(point.AsSpan(33, 32));
-        if (!OnCurve(qx, qy))
+        if (qx >= P || qy >= P || !OnCurve(qx, qy))
             throw new CryptographicException("The ladder signing key is not a P-256 curve point.");
         return new P256EcdsaPublicKey(qx, qy);
     }
