@@ -19,7 +19,6 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
     [Fact]
     public void StripsUnixBitsAndKeepsDosAttributesAndContent()
     {
-        if (OperatingSystem.IsWindows()) return;
         var archivePath = CreateArchive(
             dataDescriptors: false,
             comment: null,
@@ -27,7 +26,7 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
             ("mods/Reimagined/writeonly.bin", "writeonly", UnixMode(UnixWriteOnly)),
             ("mods/Reimagined/plain.bin", "plain", DosArchiveAttribute));
 
-        ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+        ZipPermissionSanitizer.RewriteCentralDirectory(archivePath);
 
         using var archive = ZipFile.OpenRead(archivePath);
         Assert.All(archive.Entries, entry => Assert.Equal(0u, (uint)entry.ExternalAttributes & UnixPermissionMask));
@@ -64,14 +63,13 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
     [Fact]
     public void KeepsDataDescriptorArchivesValid()
     {
-        if (OperatingSystem.IsWindows()) return;
         var archivePath = CreateArchive(
             dataDescriptors: true,
             comment: null,
             ("mods/a.bin", new string('a', 50_000), UnixMode(UnixReadOnly)),
             ("mods/b.bin", new string('b', 50_000), UnixMode(UnixReadOnly)));
 
-        ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+        ZipPermissionSanitizer.RewriteCentralDirectory(archivePath);
 
         using var archive = ZipFile.OpenRead(archivePath);
         Assert.All(archive.Entries, entry => Assert.Equal(0u, (uint)entry.ExternalAttributes & UnixPermissionMask));
@@ -82,13 +80,12 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
     [Fact]
     public void FindsTheCentralDirectoryBehindAnArchiveComment()
     {
-        if (OperatingSystem.IsWindows()) return;
         var archivePath = CreateArchive(
             dataDescriptors: false,
             comment: "Created on Windows. " + new string('x', 4000),
             ("mods/a.bin", "a", UnixMode(UnixReadOnly)));
 
-        ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+        ZipPermissionSanitizer.RewriteCentralDirectory(archivePath);
 
         using var archive = ZipFile.OpenRead(archivePath);
         Assert.Equal(0u, (uint)archive.GetEntry("mods/a.bin")!.ExternalAttributes & UnixPermissionMask);
@@ -106,7 +103,7 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
         var original = File.ReadAllBytes(archivePath);
         var lastWrite = File.GetLastWriteTimeUtc(archivePath);
 
-        ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+        ZipPermissionSanitizer.RewriteCentralDirectory(archivePath);
 
         Assert.Equal(original, File.ReadAllBytes(archivePath));
         Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(archivePath));
@@ -120,8 +117,8 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
         File.WriteAllText(path, "PK this is not really an archive");
         var original = File.ReadAllBytes(path);
 
-        ZipPermissionSanitizer.StripUnixPermissions(path);
-        ZipPermissionSanitizer.StripUnixPermissions(Path.Combine(_testDirectory, "missing.zip"));
+        ZipPermissionSanitizer.RewriteCentralDirectory(path);
+        ZipPermissionSanitizer.RewriteCentralDirectory(Path.Combine(_testDirectory, "missing.zip"));
 
         Assert.Equal(original, File.ReadAllBytes(path));
     }
@@ -137,7 +134,7 @@ public sealed class ZipPermissionSanitizerTests : IDisposable
         var truncated = original[..(original.Length / 2)];
         File.WriteAllBytes(archivePath, truncated);
 
-        ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+        ZipPermissionSanitizer.RewriteCentralDirectory(archivePath);
 
         Assert.Equal(truncated, File.ReadAllBytes(archivePath));
     }

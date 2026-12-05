@@ -29,7 +29,15 @@ internal static class ZipPermissionSanitizer
     /// </summary>
     public static void StripUnixPermissions(string archivePath)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists(archivePath))
+        if (!OperatingSystem.IsWindows())
+        {
+            RewriteCentralDirectory(archivePath);
+        }
+    }
+
+    internal static void RewriteCentralDirectory(string archivePath)
+    {
+        if (!File.Exists(archivePath))
         {
             return;
         }

@@ -362,9 +362,9 @@ public partial class UpdateView : UserControl
             return;
         }
 
-        ZipPermissionSanitizer.StripUnixPermissions(zipPath);
-
         SetInstallProgress("Installing...", "Extracting and installing mod files. Please wait.");
+
+        await Task.Run(() => ZipPermissionSanitizer.StripUnixPermissions(zipPath));
 
         var profile = MainWindow.Settings.CurrentProfile;
         if (profile.Type == InstallationType.D2RMM)
@@ -376,7 +376,7 @@ public partial class UpdateView : UserControl
                 {
                     tempDir = Path.Combine(Path.GetTempPath(), $"d2rmm_extract_{Guid.NewGuid():N}");
                     Directory.CreateDirectory(tempDir);
-                    ZipFileService.ExtractToDirectory(zipPath, tempDir);
+                    ZipFile.ExtractToDirectory(zipPath, tempDir);
 
                     var sourceMpqDir = ResolveSourceModFolder(tempDir);
 
@@ -453,7 +453,7 @@ public partial class UpdateView : UserControl
                         Directory.Delete(modDir, recursive: true);
                     }
 
-                    ZipFileService.ExtractToDirectory(zipPath, installDirectory, overwriteFiles: true);
+                    ZipFile.ExtractToDirectory(zipPath, installDirectory, overwriteFiles: true);
                 }
                 finally
                 {

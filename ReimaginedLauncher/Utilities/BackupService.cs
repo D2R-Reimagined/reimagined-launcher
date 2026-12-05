@@ -632,7 +632,7 @@ public static class BackupService
     {
         try
         {
-            using var archive = ZipFileService.OpenRead(archivePath);
+            using var archive = ZipFile.OpenRead(archivePath);
             return archive.Entries.Any(entry =>
             {
                 if (string.IsNullOrEmpty(entry.Name))
@@ -655,7 +655,7 @@ public static class BackupService
     {
         try
         {
-            using var archive = ZipFileService.OpenRead(archivePath);
+            using var archive = ZipFile.OpenRead(archivePath);
             return archive.Entries.Count(entry => !string.IsNullOrEmpty(entry.Name));
         }
         catch
