@@ -10,46 +10,38 @@ public sealed class LobbyBridgeConfigServiceTests : IDisposable
         Path.GetTempPath(),
         $"reimagined-lobby-bridge-tests-{Guid.NewGuid():N}");
 
-    private string NormalConfigPath => Path.Combine(_installDirectory, "mods", "Reimagined", "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName);
     private string LadderConfigPath => Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName);
 
     [Fact]
-    public async Task DisablingTurnsOffRedirectAndBattleNetLobbyInNormalAndLadderMods()
-    {
-        InstallPlugin(Path.Combine(_installDirectory, "mods", "Reimagined", "d2rloader"));
-        InstallPlugin(Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "d2rloader"));
-        Directory.CreateDirectory(Path.GetDirectoryName(NormalConfigPath)!);
-        await File.WriteAllTextAsync(NormalConfigPath, "redirect = true\nlobby_mode = \"battlenet\"\napi_base_url = \"http://localhost:5000\"\n");
-
-        Assert.True(await LobbyBridgeConfigService.DisableAsync(_installDirectory));
-
-        var normalToml = await File.ReadAllTextAsync(NormalConfigPath);
-        Assert.Contains("redirect = false", normalToml);
-        Assert.Contains("lobby_mode = \"d2rloader\"", normalToml);
-
-        var ladderToml = await File.ReadAllTextAsync(LadderConfigPath);
-        Assert.Contains("redirect = false", ladderToml);
-        Assert.Contains("lobby_mode = \"d2rloader\"", ladderToml);
-    }
-
-    [Fact]
-    public async Task ConfiguringForLadderReEnablesRedirectAndSetsSelectedLobbyMode()
+    public async Task ConfiguringForReimaginedLoaderSetsBattleNetLobbyMode()
     {
         InstallPlugin(Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "d2rloader"));
-        Assert.True(await LobbyBridgeConfigService.DisableAsync(_installDirectory));
 
         await LobbyBridgeConfigService.ConfigureForLadderAsync(_installDirectory, LadderLoaderType.ReimaginedLoader);
 
         var ladderToml = await File.ReadAllTextAsync(LadderConfigPath);
-        Assert.Contains("redirect = true", ladderToml);
         Assert.Contains("lobby_mode = \"battlenet\"", ladderToml);
     }
 
     [Fact]
-    public async Task DisablingSucceedsWhenLobbyBridgeIsNotInstalled()
+    public async Task ConfiguringForD2RLoaderReplacesAStaleLobbyModeAndKeepsOtherSettings()
     {
-        Assert.True(await LobbyBridgeConfigService.DisableAsync(_installDirectory));
-        Assert.False(File.Exists(NormalConfigPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(LadderConfigPath)!);
+        await File.WriteAllTextAsync(LadderConfigPath, "lobby_mode = \"battlenet\"\napi_base_url = \"http://localhost:5000\"\n");
+
+        await LobbyBridgeConfigService.ConfigureForLadderAsync(_installDirectory, LadderLoaderType.D2RLoader);
+
+        var ladderToml = await File.ReadAllTextAsync(LadderConfigPath);
+        Assert.Contains("lobby_mode = \"d2rloader\"", ladderToml);
+        Assert.DoesNotContain("battlenet", ladderToml);
+        Assert.Contains("api_base_url = \"http://localhost:5000\"", ladderToml);
+    }
+
+    [Fact]
+    public async Task ConfiguringDoesNothingWhenLobbyBridgeIsNotInstalled()
+    {
+        await LobbyBridgeConfigService.ConfigureForLadderAsync(_installDirectory, LadderLoaderType.ReimaginedLoader);
+
         Assert.False(File.Exists(LadderConfigPath));
     }
 
