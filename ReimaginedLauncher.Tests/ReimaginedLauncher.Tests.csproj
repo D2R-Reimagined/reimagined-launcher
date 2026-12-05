@@ -18,5 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ReimaginedLauncher\ReimaginedLauncher.csproj" />
+    <None Include="..\ReimaginedLauncher\Assets\LadderBundleSigningKeys\test-ladder.pem" Link="test-ladder.pem">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 </Project>
