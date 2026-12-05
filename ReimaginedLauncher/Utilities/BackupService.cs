@@ -600,7 +600,8 @@ public static class BackupService
         return Task.Run(() =>
         {
             var errors = new List<string>();
-            using var archive = ZipFileService.OpenRead(archivePath);
+            ZipPermissionSanitizer.StripUnixPermissions(archivePath);
+            using var archive = ZipFile.OpenRead(archivePath);
             foreach (var entry in archive.Entries.Where(entry => !string.IsNullOrEmpty(entry.Name)))
             {
                 var destinationPath = Path.Combine(destinationDirectory, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
@@ -631,7 +632,7 @@ public static class BackupService
     {
         try
         {
-            using var archive = ZipFileService.OpenRead(archivePath);
+            using var archive = ZipFile.OpenRead(archivePath);
             return archive.Entries.Any(entry =>
             {
                 if (string.IsNullOrEmpty(entry.Name))
@@ -654,7 +655,7 @@ public static class BackupService
     {
         try
         {
-            using var archive = ZipFileService.OpenRead(archivePath);
+            using var archive = ZipFile.OpenRead(archivePath);
             return archive.Entries.Count(entry => !string.IsNullOrEmpty(entry.Name));
         }
         catch
