@@ -22,6 +22,8 @@ public sealed class LauncherServicesTests
 
         var authentication = provider.GetRequiredService<LauncherAuthenticationService>();
         authentication.SaveSettingsAsync = _ => Task.CompletedTask;
+        authentication.ReadScopedRefreshTokenAsync = (_, _) => Task.FromResult<string?>(null);
+        authentication.WriteScopedRefreshTokenAsync = (_, _, _) => Task.CompletedTask;
         await authentication.InitializeAsync(new AppSettings());
 
         // LaunchView resolves its own client; it must be the one sign-in wired up.
@@ -41,7 +43,10 @@ public sealed class LauncherServicesTests
             Interlocked.Increment(ref refreshCount);
             await releaseRefresh.Task.WaitAsync(cancellationToken);
             return CreateJsonResponse(CreateTokenResponse("access-1", "refresh-2", "DeckardCain"));
-        }));
+        }))
+        {
+            BaseAddress = ReimaginedApiHttpClient.ProductionApiBaseAddress
+        };
 
         var apiClient = new ReimaginedApiHttpClient(httpClient);
         var auth = new LauncherAuthenticationService(apiClient)
@@ -71,7 +76,10 @@ public sealed class LauncherServicesTests
         {
             Assert.Equal("/auth/launcher/refresh", request.RequestUri?.AbsolutePath);
             return Task.FromResult(CreateJsonResponse(CreateTokenResponse("access-cached", "refresh-next", "Tyrael")));
-        }));
+        }))
+        {
+            BaseAddress = ReimaginedApiHttpClient.ProductionApiBaseAddress
+        };
 
         var apiClient = new ReimaginedApiHttpClient(httpClient);
         var auth = new LauncherAuthenticationService(apiClient)
@@ -96,7 +104,10 @@ public sealed class LauncherServicesTests
         {
             Assert.Equal("/auth/launcher/token", request.RequestUri?.AbsolutePath);
             return Task.FromResult(CreateJsonResponse(CreateTokenResponse("access-oauth", "refresh-oauth", "Akara")));
-        }));
+        }))
+        {
+            BaseAddress = ReimaginedApiHttpClient.ProductionApiBaseAddress
+        };
 
         var apiClient = new ReimaginedApiHttpClient(httpClient);
         Uri? capturedAuthorizeUri = null;
@@ -122,7 +133,10 @@ public sealed class LauncherServicesTests
     public async Task SignInWritesErrorHtmlToCallbackSocketWhenTokenExchangeFails()
     {
         using var httpClient = new HttpClient(new StubMessageHandler((_, _) =>
-            throw new HttpRequestException("Simulated connection failure to API")));
+            throw new HttpRequestException("Simulated connection failure to API")))
+        {
+            BaseAddress = ReimaginedApiHttpClient.ProductionApiBaseAddress
+        };
 
         var apiClient = new ReimaginedApiHttpClient(httpClient);
         var callbackResponseTask = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -151,6 +165,162 @@ public sealed class LauncherServicesTests
         var browserResponse = await callbackResponseTask.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Contains("HTTP/1.1 200 OK", browserResponse);
         Assert.Contains("Sign-in failed", browserResponse);
+    }
+
+    [Fact]
+    public async Task LocalAndProductionSessionsUseSeparateRefreshTokenStorage()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "launcher-auth-tokens-" + Guid.NewGuid().ToString("N"));
+        var tokenStorePath = Path.Combine(tempDir, "auth-tokens.json");
+        try
+        {
+            var settings = new AppSettings { D2RReimaginedRefreshToken = "prod-refresh-1" };
+            var settingsSaveCount = 0;
+
+            using var localHttp = new HttpClient(new StubMessageHandler(async (request, ct) =>
+            {
+                if (request.RequestUri?.AbsolutePath == "/auth/launcher/token")
+                {
+                    return CreateJsonResponse(CreateTokenResponse("local-access-1", "local-refresh-1", "LocalHero"));
+                }
+
+                Assert.Equal("/auth/launcher/refresh", request.RequestUri?.AbsolutePath);
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                Assert.Contains("local-refresh-1", body);
+                return CreateJsonResponse(CreateTokenResponse("local-access-2", "local-refresh-2", "LocalHero"));
+            }))
+            {
+                BaseAddress = new Uri("http://localhost:5000/")
+            };
+
+            var localAuth = new LauncherAuthenticationService(new ReimaginedApiHttpClient(localHttp))
+            {
+                SaveSettingsAsync = _ =>
+                {
+                    settingsSaveCount++;
+                    return Task.CompletedTask;
+                },
+                ReadScopedRefreshTokenAsync = (origin, ct) => ScopedRefreshTokenStore.ReadAsync(tokenStorePath, origin, ct),
+                WriteScopedRefreshTokenAsync = (origin, token, ct) => ScopedRefreshTokenStore.WriteAsync(tokenStorePath, origin, token, ct),
+                BrowserOpener = uri => _ = Task.Run(() => SendOAuthCallbackAsync(uri))
+            };
+            localAuth.BindSettings(settings);
+
+            // Local init must not try to refresh with the production token from settings.json.
+            await localAuth.InitializeAsync(settings);
+            Assert.False(localAuth.IsSignedIn);
+            Assert.Equal("prod-refresh-1", settings.D2RReimaginedRefreshToken);
+
+            // Signing in locally stores the local token in the scoped file without touching settings.json.
+            var localUser = await localAuth.SignInAsync();
+            Assert.Equal("LocalHero", localUser.DisplayName);
+            Assert.Equal("prod-refresh-1", settings.D2RReimaginedRefreshToken);
+            Assert.Equal(0, settingsSaveCount);
+
+            // Raw file on disk must not store the refresh token in plaintext.
+            var rawStoreJson = await File.ReadAllTextAsync(tokenStorePath);
+            Assert.DoesNotContain("local-refresh-1", rawStoreJson, StringComparison.Ordinal);
+
+            // Production launcher still restores its own session from settings.json.
+            using var prodHttp = new HttpClient(new StubMessageHandler(async (request, ct) =>
+            {
+                Assert.Equal("/auth/launcher/refresh", request.RequestUri?.AbsolutePath);
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                Assert.Contains("prod-refresh-1", body);
+                return CreateJsonResponse(CreateTokenResponse("prod-access-2", "prod-refresh-2", "ProdHero"));
+            }))
+            {
+                BaseAddress = ReimaginedApiHttpClient.ProductionApiBaseAddress
+            };
+
+            var prodAuth = new LauncherAuthenticationService(new ReimaginedApiHttpClient(prodHttp))
+            {
+                SaveSettingsAsync = _ =>
+                {
+                    settingsSaveCount++;
+                    return Task.CompletedTask;
+                },
+                ReadScopedRefreshTokenAsync = (_, _) => throw new InvalidOperationException("Production should not read scoped store."),
+                WriteScopedRefreshTokenAsync = (_, _, _) => throw new InvalidOperationException("Production should not write scoped store.")
+            };
+
+            await prodAuth.InitializeAsync(settings);
+            Assert.Equal("ProdHero", prodAuth.CurrentUser?.DisplayName);
+            Assert.Equal("prod-refresh-2", settings.D2RReimaginedRefreshToken);
+            Assert.Equal(1, settingsSaveCount);
+
+            // Next local launch restores from the scoped file and rotates only the local token.
+            using var localHttp2 = new HttpClient(new StubMessageHandler(async (request, ct) =>
+            {
+                Assert.Equal("/auth/launcher/refresh", request.RequestUri?.AbsolutePath);
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                Assert.Contains("local-refresh-1", body);
+                return CreateJsonResponse(CreateTokenResponse("local-access-2", "local-refresh-2", "LocalHero"));
+            }))
+            {
+                BaseAddress = new Uri("http://localhost:5000/")
+            };
+
+            var localAuth2 = new LauncherAuthenticationService(new ReimaginedApiHttpClient(localHttp2))
+            {
+                SaveSettingsAsync = _ =>
+                {
+                    settingsSaveCount++;
+                    return Task.CompletedTask;
+                },
+                ReadScopedRefreshTokenAsync = (origin, ct) => ScopedRefreshTokenStore.ReadAsync(tokenStorePath, origin, ct),
+                WriteScopedRefreshTokenAsync = (origin, token, ct) => ScopedRefreshTokenStore.WriteAsync(tokenStorePath, origin, token, ct)
+            };
+
+            await localAuth2.InitializeAsync(settings);
+            Assert.Equal("LocalHero", localAuth2.CurrentUser?.DisplayName);
+            Assert.Equal("prod-refresh-2", settings.D2RReimaginedRefreshToken);
+            Assert.Equal("local-refresh-2", await ScopedRefreshTokenStore.ReadAsync(tokenStorePath, "http://localhost:5000"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ScopedRefreshTokenStoreIsolatesMultipleNonProductionOrigins()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "launcher-auth-origins-" + Guid.NewGuid().ToString("N"));
+        var tokenStorePath = Path.Combine(tempDir, "auth-tokens.json");
+        try
+        {
+            await ScopedRefreshTokenStore.WriteAsync(tokenStorePath, "http://localhost:5000", "local-token");
+            await ScopedRefreshTokenStore.WriteAsync(tokenStorePath, "https://staging-api.d2r-reimagined.com", "staging-token");
+
+            Assert.Equal("local-token", await ScopedRefreshTokenStore.ReadAsync(tokenStorePath, "http://localhost:5000"));
+            Assert.Equal("staging-token", await ScopedRefreshTokenStore.ReadAsync(tokenStorePath, "https://staging-api.d2r-reimagined.com"));
+
+            await ScopedRefreshTokenStore.WriteAsync(tokenStorePath, "http://localhost:5000", null);
+
+            Assert.Null(await ScopedRefreshTokenStore.ReadAsync(tokenStorePath, "http://localhost:5000"));
+            Assert.Equal("staging-token", await ScopedRefreshTokenStore.ReadAsync(tokenStorePath, "https://staging-api.d2r-reimagined.com"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ApiOriginKeyNormalizesDefaultPortsAndTrailingSlashes()
+    {
+        Assert.Equal("https://api.d2r-reimagined.com", LauncherAuthenticationService.GetApiOriginKey(new Uri("https://api.d2r-reimagined.com/")));
+        Assert.Equal("https://api.d2r-reimagined.com", LauncherAuthenticationService.GetApiOriginKey(new Uri("https://API.D2R-REIMAGINED.COM:443")));
+        Assert.Equal("http://localhost:5000", LauncherAuthenticationService.GetApiOriginKey(new Uri("http://localhost:5000/")));
+        Assert.True(LauncherAuthenticationService.IsProductionApiOrigin(new Uri("https://api.d2r-reimagined.com:443/")));
+        Assert.False(LauncherAuthenticationService.IsProductionApiOrigin(new Uri("http://localhost:5000/")));
     }
 
     private static async Task SimulateBrowserCallbackWithPreconnectAndFaviconAsync(Uri authorizeUri)

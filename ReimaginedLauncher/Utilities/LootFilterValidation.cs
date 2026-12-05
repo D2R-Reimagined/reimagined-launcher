@@ -8,7 +8,7 @@ using System.Linq;
 
 namespace ReimaginedLauncher.Utilities;
 
-/// <summary>UnHoarder v3, matching the website validator and distributed 1.1.0 limits.</summary>
+/// <summary>Loot filter schema v3, matching the website validator and Pyre-LootFilter limits.</summary>
 internal static class LootFilterValidation
 {
     public const int MaxBytes = 4 * 1024 * 1024;
@@ -66,18 +66,18 @@ internal static class LootFilterValidation
     }
     private static void Conditions(JsonElement value, string path)
     {
-        Object(value, path, ["code", "baseName", "itemType", "tier", "rarity", "quantity", "itemLevel", "sockets", "ethereal", "identified"], true);
+        Object(value, path, ["code", "baseName", "itemType", "tier", "rarity", "quantity", "itemLevel", "sockets", "sellPrice", "ethereal", "identified"], true);
         foreach (var property in value.EnumerateObject())
         {
             var field = $"{path}.{property.Name}"; var item = property.Value;
             if (property.Name is "ethereal" or "identified") { Boolean(item, field); continue; }
-            if (property.Name is "quantity" or "itemLevel" or "sockets")
+            if (property.Name is "quantity" or "itemLevel" or "sockets" or "sellPrice")
             {
                 Object(item, field, ["eq", "gt", "gte", "lt", "lte"], true);
                 Require(!(item.TryGetProperty("gt", out _) && item.TryGetProperty("gte", out _)) && !(item.TryGetProperty("lt", out _) && item.TryGetProperty("lte", out _)), $"{field} can have only one minimum and one maximum comparator.");
-                var min = property.Name == "itemLevel" ? 1 : 0;
-                var max = property.Name == "quantity" ? 65535 : property.Name == "sockets" ? 15 : 99;
-                foreach (var bound in item.EnumerateObject()) Require(bound.Value.ValueKind == JsonValueKind.Number && bound.Value.TryGetInt32(out var n) && n >= min && n <= max, $"{field} requires integer bounds {min}–{max}.");
+                uint min = property.Name == "itemLevel" ? 1u : 0u;
+                uint max = property.Name == "sellPrice" ? uint.MaxValue : property.Name == "quantity" ? 65535u : property.Name == "sockets" ? 15u : 99u;
+                foreach (var bound in item.EnumerateObject()) Require(bound.Value.ValueKind == JsonValueKind.Number && bound.Value.TryGetUInt32(out var n) && n >= min && n <= max, $"{field} requires integer bounds {min}–{max}.");
                 continue;
             }
             var values = item.ValueKind == JsonValueKind.Array ? item.EnumerateArray().ToArray() : [item];

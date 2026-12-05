@@ -168,8 +168,20 @@
                     <TextBlock Text="Local d2rds test (staff)" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     <Button Classes="hero-help" Grid.Column="1" ToolTip.Tip="Runs a dedicated server and a ladder client on this PC against the launcher's API. Your mods\Reimagined (with d2rl-d2rds.dll) is mirrored into mods\ReimaginedLadder, the server starts first with -d2rds, then the game starts as a ladder launch on your own hidden staff ladder: Host makes the game on your local server and saves go through it. Closing the game stops the server. Ladder mode then offers Update to put the signed package back."><TextBlock Text="?" FontFamily="Segoe UI" FontSize="12" LineHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/></Button>
                   </Grid>
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <TextBlock Text="Game client" VerticalAlignment="Center" FontSize="12"/>
+                    <ComboBox x:Name="LocalRigLoaderComboBox" Grid.Column="1" MinWidth="220" HorizontalAlignment="Left" SelectionChanged="OnLocalRigLoaderChanged"
+                              ToolTip.Tip="D2RLoader: the production game browser. Reimagined Loader: ReimaginedHost.exe with the native Battle.net lobby. The server is D2RLoader either way.">
+                      <ComboBoxItem Content="D2RLoader (game browser)"/>
+                      <ComboBoxItem Content="Reimagined Loader (Battle.net lobby)"/>
+                    </ComboBox>
+                  </Grid>
                   <TextBlock x:Name="LocalRigStatusText" Foreground="{StaticResource GoldTextBrush}" FontSize="12" TextWrapping="Wrap"/>
-                  <Button x:Name="LocalRigStartButton" Classes="accent" Content="Start local server + game" HorizontalAlignment="Left" Click="OnLocalRigStartClick"/>
+                  <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
+                    <Button x:Name="LocalRigStartButton" Classes="accent" Content="Start local server + game" VerticalAlignment="Center" Click="OnLocalRigStartClick"/>
+                    <CheckBox x:Name="LocalRigRemoveDisableDebugCheckBox" Content="Remove .DISABLE_DEBUG" VerticalAlignment="Center" FontSize="12" IsCheckedChanged="OnLocalRigRemoveDisableDebugChanged"
+                              ToolTip.Tip="Automatically remove data\global\.DISABLE_DEBUG from mods\ReimaginedLadder when starting the local test so debug mode and the developer console are available. Uncheck to keep .DISABLE_DEBUG and test as a player."/>
+                  </WrapPanel>
                 </StackPanel>
               </Border>
               </StackPanel></Grid>
@@ -186,27 +198,26 @@
         <Border x:Name="LootFilterPanel" Classes="" Padding="0" Grid.Column="0" Grid.Row="0" MinHeight="0">
           <Expander Classes="section-card" IsExpanded="True" x:Name="LootFilterExpander"><Expander.Header><Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"><Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="7" HorizontalAlignment="Left" MinHeight="28">
                 <TextBlock Classes="section-title" Text="Loot Filter" VerticalAlignment="Center"/>
-                <Button Classes="hero-help" ToolTip.Tip="Choose an account filter, then Apply Filter to download, back up and install it. Editing stays on the website. Normal modes require Pyre-LootFilter or UnHoarder through D2RLoader." Grid.Column="1"><TextBlock Text="?" FontFamily="Segoe UI" FontSize="12" LineHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/></Button>
+                <Button Classes="hero-help" ToolTip.Tip="Saved filters from your website account sync automatically for Pyre-LootFilter. Choose which filter is active in-game under Options → Gameplay → Loot Filter Profile." Grid.Column="1"><TextBlock Text="?" FontFamily="Segoe UI" FontSize="12" LineHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/></Button>
               </Grid>
-              <Button x:Name="RefreshAccountFiltersButton" Grid.Column="1" Content="↻" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,-8,0" Click="OnRefreshAccountFiltersClick" Grid.Row="0" Classes="hero-compact" ToolTip.Tip="Refresh account filters (up to five requests per minute)."/>
+              <Button x:Name="RefreshAccountFiltersButton" Grid.Column="1" Content="↻" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,-8,0" Click="OnRefreshAccountFiltersClick" Grid.Row="0" Classes="hero-compact" ToolTip.Tip="Sync account filters now (up to five requests per minute)."/>
                 </Grid></Expander.Header><Border>
             <Grid x:Name="HeroFilterContent" RowSpacing="6" ColumnSpacing="18">
-              <StackPanel Spacing="5"><TextBlock x:Name="LootFilterScopeText" Classes="muted" TextWrapping="Wrap"/>
-              <Border IsVisible="False">
-                <TextBlock x:Name="LootFilterRequirementText" Classes="muted" TextWrapping="Wrap" Text="Offline/Online filtering requires the Pyre-LootFilter or UnHoarder D2RLoader plugin. Launch through D2RLoader for single-player or multiplayer; the standard Offline launch does not load plugins."/>
-              </Border>
-              </StackPanel><StackPanel Spacing="5" HorizontalAlignment="Stretch"><Grid x:Name="FilterSelectionGrid" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" MaxWidth="620" HorizontalAlignment="Left">
-                <ComboBox x:Name="AccountFiltersComboBox" PlaceholderText="Select a filter" HorizontalAlignment="Stretch" SelectionChanged="OnAccountFilterSelectionChanged" Classes="hero-compact"/>
-                <Button x:Name="ApplyAccountFilterButton" Grid.Column="1" Classes="hero-compact" Content="Apply Filter" Click="OnApplyAccountFilterClick"/>
-                <TextBlock x:Name="FilterInstallIndicator" Grid.Column="2" Width="24" MinHeight="32" VerticalAlignment="Center" TextAlignment="Center" FontSize="18" Text="○"/>
-              </Grid>
-              <TextBlock x:Name="LootFilterAvailabilityText" Classes="muted" TextWrapping="Wrap"/>
-              <TextBlock x:Name="LootFilterStatusText" Classes="muted" TextWrapping="Wrap" IsVisible="False"/>
-              <StackPanel Orientation="Horizontal" Spacing="14">
-                <HyperlinkButton x:Name="FilterSignInButton" Content="Sign in" Click="OnFilterSignInClick" FontSize="12" Padding="0" MinHeight="22"/>
-                <HyperlinkButton Content="Create / Edit on Website" Click="OnFilterWebsiteClick" FontSize="12" Padding="0" MinHeight="22"/>
+              <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+                <Grid x:Name="FilterSelectionGrid" ColumnDefinitions="Auto,*" ColumnSpacing="8" HorizontalAlignment="Left">
+                  <TextBlock x:Name="FilterInstallIndicator" Grid.Column="0" Width="20" MinHeight="22" VerticalAlignment="Center" TextAlignment="Center" FontSize="15" Text="○"/>
+                  <TextBlock x:Name="FilterSyncSummaryText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" Text="Sign in to sync your saved filters."/>
+                </Grid>
+                <TextBlock x:Name="LootFilterScopeText" Classes="muted" TextWrapping="Wrap" Text="Select your active filter in-game under Options → Gameplay → Loot Filter Profile."/>
+                <TextBlock x:Name="LootFilterAvailabilityText" Classes="muted" TextWrapping="Wrap" IsVisible="False"/>
+                <TextBlock x:Name="LootFilterStatusText" Classes="muted" TextWrapping="Wrap" IsVisible="False"/>
+                <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="4">
+                  <HyperlinkButton x:Name="FilterSignInButton" Content="Sign in" Click="OnFilterSignInClick" FontSize="12" Padding="0" MinHeight="22"/>
+                  <HyperlinkButton x:Name="FilterWebsiteV1Button" Content="Create / Edit with Loot Filters V1" Click="OnFilterWebsiteClick" FontSize="12" Padding="0" MinHeight="22"/>
+                  <HyperlinkButton x:Name="FilterWebsiteV2Button" Content="Create / Edit with Loot Filters V2" Click="OnFilterWebsiteV2Click" FontSize="12" Padding="0" MinHeight="22"/>
+                </WrapPanel>
               </StackPanel>
-            </StackPanel></Grid>
+            </Grid>
           </Border>
         </Expander></Border>
         <Border x:Name="LadderPolicyPanel" Classes="" Padding="0" IsVisible="False" Grid.Column="1" Grid.Row="1" MinHeight="0">
