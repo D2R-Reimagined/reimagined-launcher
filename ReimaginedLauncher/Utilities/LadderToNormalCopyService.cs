@@ -627,7 +627,7 @@ internal static class LadderToNormalCopyService
 
         foreach (var tomlPath in Directory.EnumerateFiles(configDirectory, "*", SearchOption.AllDirectories))
         {
-            if (!tomlPath.EndsWith(".toml", StringComparison.OrdinalIgnoreCase))
+            if (!GameSessionSecretsService.IsScrubbedPluginConfig(tomlPath))
             {
                 continue;
             }

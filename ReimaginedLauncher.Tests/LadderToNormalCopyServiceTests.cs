@@ -127,7 +127,7 @@ public class LadderToNormalCopyServiceTests : IDisposable
         var sourceLayoutPath = Path.Combine(_ladderModRoot, "ReimaginedLadder.mpq", layoutRelative);
         WriteFile(sourceLayoutPath, layoutJson);
 
-        var sourceConfigPath = Path.Combine(_ladderModRoot, "d2rloader", "config", "d2rl-trade.toml");
+        var sourceConfigPath = Path.Combine(_ladderModRoot, "d2rloader", "config", "d2rl-trade-price-check.toml");
         WriteFile(sourceConfigPath, """
             enabled = true
             access_token = "tok_live_123"
@@ -190,7 +190,7 @@ public class LadderToNormalCopyServiceTests : IDisposable
         Assert.Equal(["CharacterNameText"], childNames);
 
         var copiedConfig = await File.ReadAllTextAsync(
-            Path.Combine(_normalModRoot, "d2rloader", "config", "d2rl-trade.toml"));
+            Path.Combine(_normalModRoot, "d2rloader", "config", "d2rl-trade-price-check.toml"));
         Assert.Contains("enabled = true", copiedConfig);
         Assert.DoesNotContain("tok_live_123", copiedConfig);
         Assert.DoesNotContain("lt_live_456", copiedConfig);
@@ -297,8 +297,11 @@ public class LadderToNormalCopyServiceTests : IDisposable
             WriteFile(markerPath, $"v{iteration}");
             File.SetAttributes(markerPath, FileAttributes.ReadOnly);
             WriteFile(
-                Path.Combine(_normalModRoot, "d2rloader", "config", "custom-plugin.toml"),
+                Path.Combine(_normalModRoot, "d2rloader", "config", "server-saves.toml"),
                 $"access_token = \"tok_v{iteration}\"");
+            WriteFile(
+                Path.Combine(_normalModRoot, "d2rloader", "config", "custom-plugin.toml"),
+                $"api_token = \"third_party_v{iteration}\"");
 
             await LadderToNormalCopyService.CopyAsync(
                 _tempDir,
@@ -321,8 +324,12 @@ public class LadderToNormalCopyServiceTests : IDisposable
         foreach (var entry in backupEntries)
         {
             var backupSecret = await File.ReadAllTextAsync(
-                Path.Combine(entry, ModInstallationPaths.NormalModName, "d2rloader", "config", "custom-plugin.toml"));
+                Path.Combine(entry, ModInstallationPaths.NormalModName, "d2rloader", "config", "server-saves.toml"));
             Assert.DoesNotContain("tok_v", backupSecret);
+            Assert.Contains(
+                "third_party_v",
+                await File.ReadAllTextAsync(
+                    Path.Combine(entry, ModInstallationPaths.NormalModName, "d2rloader", "config", "custom-plugin.toml")));
 
             WriteFile(
                 Path.Combine(entry, ModInstallationPaths.NormalModName, "d2rloader", "config", "lobby-bridge.toml"),

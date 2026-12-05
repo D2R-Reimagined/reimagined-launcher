@@ -218,7 +218,6 @@ public static class GameSessionSecretsService
             return 0;
         }
 
-        var scrubbedIds = new HashSet<string>(ScrubbedPluginIds, StringComparer.OrdinalIgnoreCase);
         var scrubbed = 0;
         foreach (var directory in EnumerateConfigDirectories(normalized))
         {
@@ -240,14 +239,7 @@ public static class GameSessionSecretsService
 
             foreach (var path in files)
             {
-                if (!Path.GetExtension(path).Equals(".toml", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var stem = Path.GetFileNameWithoutExtension(path);
-                if (!scrubbedIds.Contains(stem)
-                    && !(stem.StartsWith("d2rl-", StringComparison.OrdinalIgnoreCase) && scrubbedIds.Contains(stem[5..])))
+                if (!IsScrubbedPluginConfig(path))
                 {
                     continue;
                 }
@@ -273,6 +265,23 @@ public static class GameSessionSecretsService
         }
 
         return scrubbed;
+    }
+
+    /// <summary>True for a .toml named after one of our plugins, with or without the d2rl- prefix.</summary>
+    internal static bool IsScrubbedPluginConfig(string path)
+    {
+        if (!Path.GetExtension(path).Equals(".toml", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(path);
+        if (stem.StartsWith("d2rl-", StringComparison.OrdinalIgnoreCase))
+        {
+            stem = stem[5..];
+        }
+
+        return ScrubbedPluginIds.Contains(stem, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
