@@ -2039,7 +2039,7 @@ public partial class LaunchView : UserControl
 
             return null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return null;
         }

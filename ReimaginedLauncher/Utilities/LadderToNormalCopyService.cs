@@ -253,15 +253,23 @@ internal static class LadderToNormalCopyService
                 backupRoot,
                 cancellationToken);
 
-            if (backupEntryDir is not null)
+            // The swap is done: a failure past this point must not report the copy as failed.
+            try
             {
-                ScrubConfigSecrets(
-                    Path.Combine(backupEntryDir, ModInstallationPaths.NormalModName, "d2rloader", "config"),
-                    cancellationToken);
-            }
+                if (backupEntryDir is not null)
+                {
+                    ScrubConfigSecrets(
+                        Path.Combine(backupEntryDir, ModInstallationPaths.NormalModName, "d2rloader", "config"),
+                        CancellationToken.None);
+                }
 
-            PruneOldBackups(backupRoot, RetainedBackupCount, stagingFolderName);
-            NormalModInstallationService.RecordNexusInstallation(normalized);
+                PruneOldBackups(backupRoot, RetainedBackupCount, stagingFolderName);
+                NormalModInstallationService.RecordNexusInstallation(normalized);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LaunchDiagnostics.LogException("Copy Ladder to Non-Ladder finished, but cleanup after the swap failed", ex);
+            }
 
             return new LadderToNormalCopyResult(
                 normalModRoot,

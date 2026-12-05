@@ -225,6 +225,11 @@ public static class GameSessionSecretsService
             IEnumerable<string> files;
             try
             {
+                if (!Directory.Exists(directory))
+                {
+                    continue;
+                }
+
                 files = Directory.EnumerateFiles(directory);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
