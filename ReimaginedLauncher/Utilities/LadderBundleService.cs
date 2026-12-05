@@ -1290,13 +1290,23 @@ public sealed class LadderBundleService(
                 return false;
             }
 
-            publicKey.ImportFromPem(pem);
-            return true;
+            try
+            {
+                publicKey.ImportFromPem(pem);
+                return true;
+            }
+            catch (CryptographicException)
+            {
+                publicKey.Dispose();
+                if (P256EcdsaPublicKey.TryCreate(pem, out publicKey))
+                    return true;
+                throw;
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException or InvalidDataException)
         {
             problem = $"No trusted public key could be loaded for '{keyId}': {exception.Message}";
-            publicKey.Dispose();
+            publicKey?.Dispose();
             publicKey = null!;
             return false;
         }
