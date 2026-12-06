@@ -9,6 +9,7 @@ internal static class LadderRuntimeFileService
 {
     private const string ManagementDirectoryName = ".reimagined-launcher";
     private const string RuntimeDirectoryName = "isolated-ladder-runtime";
+    private static readonly string[] LoaderFolders = ["d2rloader", "rl"];
 
     private static readonly string[] MutableSignedPathSuffixes =
     [
@@ -73,21 +74,24 @@ internal static class LadderRuntimeFileService
     internal static bool IsPlayerFilterPath(string targetPath)
     {
         var normalized = ModInstallationPaths.ToSignedPath(targetPath.Replace('\\', '/'));
-        if (normalized.Equals("mods/Reimagined/d2rloader/config/filter.json", StringComparison.OrdinalIgnoreCase))
+        foreach (var loaderFolder in LoaderFolders)
         {
-            return true;
+            if (normalized.Equals($"mods/Reimagined/{loaderFolder}/config/filter.json", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var filterFolderPrefix = $"mods/Reimagined/{loaderFolder}/config/filter/";
+            if (normalized.StartsWith(filterFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var fileName = normalized[filterFolderPrefix.Length..];
+                return fileName.Length > 5
+                       && !fileName.Contains('/')
+                       && fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+            }
         }
 
-        const string filterFolderPrefix = "mods/Reimagined/d2rloader/config/filter/";
-        if (!normalized.StartsWith(filterFolderPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var fileName = normalized[filterFolderPrefix.Length..];
-        return fileName.Length > 5
-               && !fileName.Contains('/')
-               && fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        return false;
     }
 
     internal static bool IsMutableSignedPath(string targetPath)
@@ -109,7 +113,9 @@ internal static class LadderRuntimeFileService
     {
         var normalized = ModInstallationPaths.ToSignedPath(targetPath);
         return normalized.StartsWith("mods/Reimagined/d2rloader/logs/", StringComparison.OrdinalIgnoreCase)
-               || normalized.StartsWith("mods/Reimagined/d2rloader/config/", StringComparison.OrdinalIgnoreCase);
+               || normalized.StartsWith("mods/Reimagined/d2rloader/config/", StringComparison.OrdinalIgnoreCase)
+               || normalized.StartsWith("mods/Reimagined/rl/logs/", StringComparison.OrdinalIgnoreCase)
+               || normalized.StartsWith("mods/Reimagined/rl/config/", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static void DeleteBaselines(string installDirectory)

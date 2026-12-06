@@ -32,14 +32,15 @@ internal static class D2RLoaderConfigService
         "LOBBYBRIDGE",
         "CHATRELAY",
         "D2RDS",
-        "MOD"
+        "MOD",
+        "RL"
     };
 
     // Additional gameplay-rule plugins whose settings are locked on Ladder launches
     // so every player plays by the same rules:
     // - Reimagined Maps (maps)
     // - Auto Waypoint (auto-waypoint)
-    // - Identify On Click, Bind And Summon, Charm Inventory, Left Click Auras
+    // - Identify On Click, Bind And Summon, Charm Inventory, Left Click Auras, Tethered Summons, Shared Shrines
     private static readonly HashSet<string> LockedLadderStems = new(StringComparer.OrdinalIgnoreCase)
     {
         "MAPS",
@@ -50,7 +51,9 @@ internal static class D2RLoaderConfigService
         "CHARMINVENTORY",
         "CELESTIALRAYONELEFTCLICKAURAS",
         "LEFTCLICKAURAS",
-        "AURALEFTSKILL"
+        "AURALEFTSKILL",
+        "TETHEREDSUMMONS",
+        "SHAREDSHRINES"
     };
 
     private static readonly IReadOnlyDictionary<string, string> ConfigStemAliases =
@@ -95,8 +98,7 @@ internal static class D2RLoaderConfigService
 
         return activeBundle.Files.Any(file =>
             !LadderRuntimeFileService.IsPlayerFilterPath(file.TargetPath)
-            && ModInstallationPaths.ToSignedPath(file.TargetPath)
-                .StartsWith("mods/Reimagined/d2rloader/config/", StringComparison.OrdinalIgnoreCase)
+            && IsSignedModConfigPath(file.TargetPath)
             && Normalize(Path.GetFileNameWithoutExtension(file.FileName)) == stem);
     }
 
@@ -116,10 +118,16 @@ internal static class D2RLoaderConfigService
         var fileName = Path.GetFileName(path);
         return activeBundle.Files.Any(file =>
             !LadderRuntimeFileService.IsPlayerFilterPath(file.TargetPath)
-            && ModInstallationPaths.ToSignedPath(file.TargetPath)
-                .StartsWith("mods/Reimagined/d2rloader/config/", StringComparison.OrdinalIgnoreCase)
+            && IsSignedModConfigPath(file.TargetPath)
             && (string.Equals(file.FileName, fileName, StringComparison.OrdinalIgnoreCase)
                 || Normalize(Path.GetFileNameWithoutExtension(file.FileName)) == stem));
+    }
+
+    private static bool IsSignedModConfigPath(string targetPath)
+    {
+        var signed = ModInstallationPaths.ToSignedPath(targetPath);
+        return signed.StartsWith("mods/Reimagined/d2rloader/config/", StringComparison.OrdinalIgnoreCase)
+               || signed.StartsWith("mods/Reimagined/rl/config/", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static InstallationProfile CreateLadderProfile(InstallationProfile profile) =>
@@ -144,13 +152,17 @@ internal static class D2RLoaderConfigService
         var relative = isLadderDisabled
             ? Path.Combine("ladder-disabled", folder, fileName)
             : Path.Combine(folder, fileName);
+        var loaderFolder = kind == D2RLoaderExtensionKind.Plugin
+                           && fileName.EndsWith(".rlplugin.dll", StringComparison.OrdinalIgnoreCase)
+            ? "rl"
+            : "d2rloader";
         var filePath = string.IsNullOrWhiteSpace(profile.InstallDirectory)
             ? relative
             : Path.Combine(
                 profile.InstallDirectory,
                 "mods",
                 ModInstallationPaths.LadderModName,
-                "d2rloader",
+                loaderFolder,
                 relative);
         return new D2RLoaderExtensionInfo
         {
@@ -200,12 +212,10 @@ internal static class D2RLoaderConfigService
         }
 
         var modRoot = LocalPluginInstallService.ResolveRoot(profile);
-        var game = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(modRoot)))!;
+        var modDirectory = Path.GetDirectoryName(modRoot)!;
+        var game = Path.GetDirectoryName(Path.GetDirectoryName(modDirectory))!;
         var global = entry.Scope == D2RLoaderExtensionScope.Global;
-        var root = global ? Path.Combine(game, "d2rloader") : modRoot;
         var modName = ModInstallationPaths.ModName(profile.LaunchExperience);
-        var rawRoot = global ? Path.Combine(profile.InstallDirectory!, "d2rloader")
-            : Path.Combine(profile.InstallDirectory!, "mods", modName, "d2rloader");
         if (Path.GetFileName(entry.FileName) != entry.FileName || entry.FileName.Contains('\\'))
             throw new InvalidDataException("Invalid extension filename.");
         var folder = entry.Kind switch
@@ -220,8 +230,23 @@ internal static class D2RLoaderConfigService
                 ? ""
                 : "launcher-disabled/";
         var relative = prefix + folder + "/" + entry.FileName;
-        var expected = Path.GetFullPath(Path.Combine(rawRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
-        if (!Path.GetFullPath(entry.FilePath).Equals(expected, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var entryFullPath = Path.GetFullPath(entry.FilePath);
+        string? root = null;
+        foreach (var loaderFolder in new[] { "d2rloader", "rl" })
+        {
+            var rawRoot = global
+                ? Path.Combine(profile.InstallDirectory!, loaderFolder)
+                : Path.Combine(profile.InstallDirectory!, "mods", modName, loaderFolder);
+            var expected = Path.GetFullPath(Path.Combine(rawRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (entryFullPath.Equals(expected, comparison))
+            {
+                root = global ? Path.Combine(game, loaderFolder) : Path.Combine(modDirectory, loaderFolder);
+                break;
+            }
+        }
+
+        if (root is null)
             throw new InvalidDataException("The extension is outside the selected installation and scope.");
         var source = LocalPluginInstallService.SafePath(root, relative);
         if (!System.IO.File.Exists(source)) throw new FileNotFoundException("The extension changed. Refresh the list and retry.", source);
@@ -255,15 +280,24 @@ internal static class D2RLoaderConfigService
         {
             if (string.IsNullOrWhiteSpace(profile.InstallDirectory))
                 throw new InvalidOperationException("This configuration is locked in Ladder mode.");
-            var expectedLadderConfigRoot = Path.Combine(
+            var expectedLadderD2RLoaderConfigRoot = Path.Combine(
                 profile.InstallDirectory,
                 "mods",
                 ModInstallationPaths.LadderModName,
                 "d2rloader",
                 "config");
+            var expectedLadderRlConfigRoot = Path.Combine(
+                profile.InstallDirectory,
+                "mods",
+                ModInstallationPaths.LadderModName,
+                "rl",
+                "config");
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (!Path.GetFullPath(target.Root).Equals(Path.GetFullPath(expectedLadderConfigRoot), comparison)
-                || IsLockedLadderConfigPath(path, activeBundle))
+            var fullTargetRoot = Path.GetFullPath(target.Root);
+            var isAllowedLadderConfigRoot =
+                fullTargetRoot.Equals(Path.GetFullPath(expectedLadderD2RLoaderConfigRoot), comparison)
+                || fullTargetRoot.Equals(Path.GetFullPath(expectedLadderRlConfigRoot), comparison);
+            if (!isAllowedLadderConfigRoot || IsLockedLadderConfigPath(path, activeBundle))
             {
                 throw new InvalidOperationException("This configuration is locked in Ladder mode.");
             }
@@ -293,6 +327,7 @@ internal static class D2RLoaderConfigService
 
     private static string Normalize(string name)
     {
+        if (name.EndsWith(".rlplugin", StringComparison.OrdinalIgnoreCase)) name = name[..^".rlplugin".Length];
         if (name.StartsWith("d2rl-", StringComparison.OrdinalIgnoreCase)) name = name[5..];
         return string.Concat(name.Where(char.IsLetterOrDigit)).ToUpperInvariant();
     }

@@ -294,12 +294,20 @@ public static class GameSessionSecretsService
     /// </summary>
     private static IEnumerable<string> EnumerateConfigDirectories(string installDirectory)
     {
-        yield return Path.Combine(installDirectory, "mods", ModInstallationPaths.NormalModName, "d2rloader", "config");
-        yield return Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, "d2rloader", "config");
-        yield return Path.Combine(installDirectory, "d2rloader", "config");
+        string[] loaderFolders = ["d2rloader", "rl"];
+
+        foreach (var loaderFolder in loaderFolders)
+        {
+            yield return Path.Combine(installDirectory, "mods", ModInstallationPaths.NormalModName, loaderFolder, "config");
+            yield return Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, loaderFolder, "config");
+            yield return Path.Combine(installDirectory, loaderFolder, "config");
+        }
 
         var management = Path.Combine(installDirectory, ".reimagined-launcher");
-        yield return Path.Combine(NormalModInstallationService.NormalModRoot(installDirectory), "d2rloader", "config");
+        foreach (var loaderFolder in loaderFolders)
+        {
+            yield return Path.Combine(NormalModInstallationService.NormalModRoot(installDirectory), loaderFolder, "config");
+        }
 
         var transactions = Path.Combine(management, "mod-backups");
         string[] transactionDirectories;
@@ -317,8 +325,11 @@ public static class GameSessionSecretsService
 
         foreach (var transaction in transactionDirectories)
         {
-            yield return Path.Combine(transaction, "previous", "d2rloader", "config");
-            yield return Path.Combine(transaction, "staged", "d2rloader", "config");
+            foreach (var loaderFolder in loaderFolders)
+            {
+                yield return Path.Combine(transaction, "previous", loaderFolder, "config");
+                yield return Path.Combine(transaction, "staged", loaderFolder, "config");
+            }
         }
 
         var normalBackups = Path.Combine(management, LadderToNormalCopyService.BackupFolderName);
@@ -343,7 +354,10 @@ public static class GameSessionSecretsService
                 continue;
             }
 
-            yield return Path.Combine(backup, ModInstallationPaths.NormalModName, "d2rloader", "config");
+            foreach (var loaderFolder in loaderFolders)
+            {
+                yield return Path.Combine(backup, ModInstallationPaths.NormalModName, loaderFolder, "config");
+            }
         }
     }
 

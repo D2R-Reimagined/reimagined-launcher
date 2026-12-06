@@ -271,6 +271,28 @@ public sealed class GameSessionSecretsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ScrubCleansRlConfigDirectoriesAcrossModsGlobalAndBackups()
+    {
+        var normalRl = ConfigPath("mods", "Reimagined", "rl", "config", "server-saves.toml");
+        var ladderRl = ConfigPath("mods", "ReimaginedLadder", "rl", "config", "global-chat.toml");
+        var globalRl = ConfigPath("rl", "config", "trade-price-check.toml");
+        var stashRl = ConfigPath(".reimagined-launcher", "normal-mod", "Reimagined", "rl", "config", "announcements.toml");
+        var swapBackupRl = ConfigPath(".reimagined-launcher", "mod-backups", "0123abcd", "staged", "rl", "config", "lobby-bridge.toml");
+        await WriteConfig(normalRl, "access_token = \"rl-secret-1\"\n");
+        await WriteConfig(ladderRl, "access_token = \"rl-secret-2\"\n");
+        await WriteConfig(globalRl, "access_token = \"rl-secret-3\"\n");
+        await WriteConfig(stashRl, "access_token = \"rl-secret-4\"\n");
+        await WriteConfig(swapBackupRl, "access_token = \"rl-secret-5\"\n");
+
+        Assert.Equal(5, await GameSessionSecretsService.ScrubPluginConfigsAsync(_installDirectory));
+        Assert.Equal("access_token = \"\"\n", await File.ReadAllTextAsync(normalRl));
+        Assert.Equal("access_token = \"\"\n", await File.ReadAllTextAsync(ladderRl));
+        Assert.Equal("access_token = \"\"\n", await File.ReadAllTextAsync(globalRl));
+        Assert.Equal("access_token = \"\"\n", await File.ReadAllTextAsync(stashRl));
+        Assert.Equal("access_token = \"\"\n", await File.ReadAllTextAsync(swapBackupRl));
+    }
+
+    [Fact]
     public async Task ScrubLeavesAlreadyCleanConfigsUntouched()
     {
         var path = ConfigPath("mods", "Reimagined", "d2rloader", "config", "announcements.toml");

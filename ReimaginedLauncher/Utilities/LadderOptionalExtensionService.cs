@@ -30,6 +30,9 @@ public static partial class LadderOptionalExtensionService
     {
         if (!SafeName().IsMatch(extension.FileName) || ReservedName().IsMatch(extension.FileName) || !HasMatchingKind(extension))
             throw new InvalidDataException("The optional extension has an invalid filename or kind.");
+        if (extension.Kind == D2RLoaderExtensionKind.Plugin
+            && extension.FileName.EndsWith(".rlplugin.dll", StringComparison.OrdinalIgnoreCase))
+            return $"mods/Reimagined/rl/plugins/{extension.FileName}";
         return $"mods/Reimagined/d2rloader/{(extension.Kind == D2RLoaderExtensionKind.Plugin ? "plugins" : "patches")}/{extension.FileName}";
     }
 
@@ -38,6 +41,8 @@ public static partial class LadderOptionalExtensionService
     internal static string PluginId(LadderAllowedExtensionResponse extension)
     {
         var name = Path.GetFileNameWithoutExtension(extension.FileName);
+        if (name.EndsWith(".rlplugin", StringComparison.OrdinalIgnoreCase))
+            name = name[..^".rlplugin".Length];
         return name.StartsWith("d2rl-", StringComparison.OrdinalIgnoreCase) ? name[5..] : name;
     }
 
@@ -137,18 +142,21 @@ public static partial class LadderOptionalExtensionService
 
     private static IEnumerable<string> EnumerateExtensions(string root)
     {
-        foreach (var kind in new[] { "plugins", "patches" })
+        foreach (var loaderFolder in new[] { "d2rloader", "rl" })
         {
-            var relative = $"mods/Reimagined/d2rloader/{kind}";
-            var folder = CheckedPath(root, relative);
-            if (!Directory.Exists(folder)) continue;
-            foreach (var file in Directory.EnumerateFiles(folder))
+            foreach (var kind in new[] { "plugins", "patches" })
             {
-                var target = $"{relative}/{Path.GetFileName(file)}";
-                if (IsExtensionPath(target))
+                var relative = $"mods/Reimagined/{loaderFolder}/{kind}";
+                var folder = CheckedPath(root, relative);
+                if (!Directory.Exists(folder)) continue;
+                foreach (var file in Directory.EnumerateFiles(folder))
                 {
-                    CheckedPath(root, target);
-                    yield return target;
+                    var target = $"{relative}/{Path.GetFileName(file)}";
+                    if (IsExtensionPath(target))
+                    {
+                        CheckedPath(root, target);
+                        yield return target;
+                    }
                 }
             }
         }
@@ -187,12 +195,12 @@ public static partial class LadderOptionalExtensionService
         return path;
     }
 
-    [GeneratedRegex(@"\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}\.(dll|json)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}(?:\.rlplugin\.dll|\.(?:dll|json))\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SafeName();
     [GeneratedRegex(@"\A(con|prn|aux|nul|com[1-9]|lpt[1-9])\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReservedName();
     [GeneratedRegex(@"\A[0-9a-fA-F]{64}\z")]
     private static partial Regex HashPattern();
-    [GeneratedRegex(@"\Amods/Reimagined/d2rloader/(plugins/[^/]+\.dll|patches/[^/]+\.json)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\Amods/Reimagined/(?:d2rloader|rl)/(plugins/[^/]+\.dll|patches/[^/]+\.json)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExtensionPathPattern();
 }

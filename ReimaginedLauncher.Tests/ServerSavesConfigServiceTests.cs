@@ -196,6 +196,28 @@ public sealed class ServerSavesConfigServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReimaginedLoaderPluginRootIsConfiguredAndCleared()
+    {
+        var rlRoot = Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl");
+        var rlPlugins = Path.Combine(rlRoot, "plugins");
+        Directory.CreateDirectory(rlPlugins);
+        await File.WriteAllBytesAsync(Path.Combine(rlPlugins, "server-saves.rlplugin.dll"), [0x4D, 0x5A]);
+
+        Assert.True(ServerSavesConfigService.IsPluginInstalled(_installDirectory));
+        Assert.True(await ServerSavesConfigService.EnableAsync(
+            _installDirectory,
+            new ServerSavesLaunchSettings("http://localhost:5000", "token-abc", Ladder, "ticket-abc")));
+
+        var rlConfigPath = Path.Combine(rlRoot, "config", "server-saves.toml");
+        Assert.True(File.Exists(rlConfigPath));
+        Assert.Contains("enabled = true", await File.ReadAllTextAsync(rlConfigPath));
+        Assert.False(File.Exists(ModConfigPath));
+
+        Assert.True(await ServerSavesConfigService.DisableAsync(_installDirectory));
+        Assert.Contains("enabled = false", await File.ReadAllTextAsync(rlConfigPath));
+    }
+
+    [Fact]
     public async Task ANullLadderIdBecomesTheNoLadderBucket()
     {
         InstallPlugin(ModLoaderRoot);

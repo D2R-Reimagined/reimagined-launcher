@@ -322,6 +322,131 @@ public sealed class LadderBundleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task OptionalNativeRlPluginTargetsRlPluginsAndEnumeratesBothLoaderRoots()
+    {
+        var fixture = CreateBundle(("maps", "d2rl-maps.dll", "required-code"u8.ToArray()));
+        var service = CreateService(fixture.Archive);
+        await service.InstallOrRepairAsync(_installDirectory, fixture.Descriptor);
+
+        var nativeBytes = "native-optional-code"u8.ToArray();
+        var nativeOptional = new LadderAllowedExtensionResponse(
+            Guid.NewGuid(),
+            "Charm Inv",
+            "charm-inv.rlplugin.dll",
+            Convert.ToHexString(SHA256.HashData(nativeBytes)),
+            D2RLoaderExtensionKind.Plugin,
+            false,
+            nativeBytes.Length,
+            "/download");
+
+        Assert.True(LadderOptionalExtensionService.CanDownload(nativeOptional));
+        Assert.Equal("mods/Reimagined/rl/plugins/charm-inv.rlplugin.dll", LadderOptionalExtensionService.TargetPath(nativeOptional));
+        Assert.Equal("charm-inv", LadderOptionalExtensionService.PluginId(nativeOptional));
+        Assert.True(LadderOptionalExtensionService.IsExtensionPath("mods/Reimagined/rl/plugins/charm-inv.rlplugin.dll"));
+        Assert.True(LadderOptionalExtensionService.IsExtensionPath("mods/Reimagined/rl/patches/custom.json"));
+
+        var selected = new HashSet<Guid> { nativeOptional.Id };
+        await LadderOptionalExtensionService.SynchronizeAsync(
+            _installDirectory,
+            fixture.Descriptor,
+            [nativeOptional],
+            selected,
+            (_, _) => Task.FromResult(nativeBytes));
+
+        var installedNativePath = Path.Combine(
+            _installDirectory, "mods", "ReimaginedLadder", "rl", "plugins", "charm-inv.rlplugin.dll");
+        Assert.True(File.Exists(installedNativePath));
+        var ready = await service.GetReadinessAsync(
+            _installDirectory,
+            fixture.Descriptor,
+            allowedExtensions: [nativeOptional],
+            selectedExtensionIds: selected);
+        Assert.True(ready.IsReady, ready.Status);
+
+        var strayLegacyPath = Path.Combine(
+            _installDirectory, "mods", "ReimaginedLadder", "d2rloader", "plugins", "stray.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(strayLegacyPath)!);
+        await File.WriteAllBytesAsync(strayLegacyPath, "stray"u8.ToArray());
+
+        selected.Clear();
+        await LadderOptionalExtensionService.SynchronizeAsync(
+            _installDirectory,
+            fixture.Descriptor,
+            [nativeOptional],
+            selected,
+            (_, _) => throw new InvalidOperationException("Removal must not download"));
+
+        Assert.False(File.Exists(installedNativePath));
+        Assert.False(File.Exists(strayLegacyPath));
+        Assert.True((await service.GetReadinessAsync(
+            _installDirectory,
+            fixture.Descriptor,
+            allowedExtensions: [nativeOptional],
+            selectedExtensionIds: selected)).IsReady);
+    }
+
+    [Fact]
+    public async Task ReimaginedLoaderRuntimeFilesAreToleratedAndCarriedOverWhileRuleConfigsStaySigned()
+    {
+        Assert.True(LadderRuntimeFileService.IsGeneratedRuntimePath("mods/Reimagined/rl/logs/runtime.log"));
+        Assert.True(LadderRuntimeFileService.IsGeneratedRuntimePath("mods/Reimagined/rl/config/player.toml"));
+        Assert.True(LadderRuntimeFileService.IsGeneratedRuntimePath("mods/ReimaginedLadder/rl/logs/runtime.log"));
+        Assert.True(LadderRuntimeFileService.IsGeneratedRuntimePath("mods/ReimaginedLadder/rl/config/player.toml"));
+        Assert.True(LadderRuntimeFileService.IsPlayerFilterPath("mods/Reimagined/rl/config/filter.json"));
+        Assert.True(LadderRuntimeFileService.IsPlayerFilterPath("mods/Reimagined/rl/config/filter/Strict.json"));
+        Assert.False(LadderRuntimeFileService.IsPlayerFilterPath("mods/Reimagined/rl/config/filter/nested/Strict.json"));
+
+        var signedFiles = new[]
+        {
+            ("maps-plugin", "maps.rlplugin.dll", "maps-code"u8.ToArray()),
+            ("maps-rule", "maps.toml", "signed_rule = true\n"u8.ToArray()),
+            ("default-filter", "filter.json", "{\"default\":true}"u8.ToArray())
+        };
+        var targetPaths = new Dictionary<string, string>
+        {
+            ["maps-plugin"] = "mods/Reimagined/rl/plugins/maps.rlplugin.dll",
+            ["maps-rule"] = "mods/Reimagined/rl/config/maps.toml",
+            ["default-filter"] = "mods/Reimagined/rl/config/filter.json"
+        };
+        var fixture = CreateBundle(
+            signedFiles,
+            signedFiles.Select(file => file.Item3).ToArray(),
+            targetPaths: targetPaths);
+        var service = CreateService(fixture.Archive);
+
+        await service.InstallOrRepairAsync(_installDirectory, fixture.Descriptor);
+
+        var ladderRlConfig = Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl", "config");
+        var ladderRlLogs = Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl", "logs");
+        Directory.CreateDirectory(ladderRlConfig);
+        Directory.CreateDirectory(ladderRlLogs);
+
+        var playerConfig = Path.Combine(ladderRlConfig, "controller-qol.toml");
+        var runtimeLog = Path.Combine(ladderRlLogs, "session.log");
+        var playerFilter = Path.Combine(ladderRlConfig, "filter.json");
+        var signedRuleConfig = Path.Combine(ladderRlConfig, "maps.toml");
+
+        await File.WriteAllTextAsync(playerConfig, "custom = true\n");
+        await File.WriteAllTextAsync(runtimeLog, "log-entry\n");
+        await File.WriteAllTextAsync(playerFilter, "{\"custom\":true}");
+
+        var readiness = await service.GetReadinessAsync(_installDirectory, fixture.Descriptor);
+        Assert.True(readiness.IsReady, readiness.Status);
+
+        // Tamper with the signed rule config under rl/config so repair runs and exercises CarryOverPlayerFiles.
+        await File.WriteAllTextAsync(signedRuleConfig, "signed_rule = false\n");
+        Assert.False((await service.GetReadinessAsync(_installDirectory, fixture.Descriptor)).IsReady);
+
+        await service.InstallOrRepairAsync(_installDirectory, fixture.Descriptor);
+
+        Assert.Equal("custom = true\n", await File.ReadAllTextAsync(playerConfig));
+        Assert.Equal("log-entry\n", await File.ReadAllTextAsync(runtimeLog));
+        Assert.Equal("{\"custom\":true}", await File.ReadAllTextAsync(playerFilter));
+        Assert.Equal("signed_rule = true\n", await File.ReadAllTextAsync(signedRuleConfig));
+        Assert.True((await service.GetReadinessAsync(_installDirectory, fixture.Descriptor)).IsReady);
+    }
+
+    [Fact]
     public async Task InstallOrRepairManagesJsonAndTxtFilesAlongsidePlugins()
     {
         var fixture = CreateBundle(

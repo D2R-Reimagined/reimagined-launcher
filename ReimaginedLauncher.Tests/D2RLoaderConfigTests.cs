@@ -270,5 +270,68 @@ public sealed class D2RLoaderConfigTests : IDisposable
         Assert.False(D2RLoaderConfigService.HasExistingConfig(ladderProfile, mapsEntry));
     }
 
+    [Fact]
+    public void ReimaginedLoaderConfigsNormalizeRlPluginSuffixAndEnforceLadderLocks()
+    {
+        Write("mods/Reimagined/rl/plugins/charm-inv.rlplugin.dll");
+        var onlineCharmConfig = Write("mods/Reimagined/rl/config/charm-inv.toml", "enabled = true");
+        var onlineCharmEntry = Entry();
+        Assert.Equal(onlineCharmConfig, D2RLoaderConfigService.Resolve(profile, onlineCharmEntry).File);
+
+        Assert.True(D2RLoaderConfigService.IsNonEditableConfigPath("mods/Reimagined/rl/config/rl.toml"));
+        Assert.True(D2RLoaderConfigService.IsLockedLadderExtension("tethered-summons.rlplugin.dll", D2RLoaderExtensionKind.Plugin));
+        Assert.True(D2RLoaderConfigService.IsLockedLadderExtension("shared-shrines.rlplugin.dll", D2RLoaderExtensionKind.Plugin));
+        Assert.True(D2RLoaderConfigService.IsLockedLadderExtension("charm-inv.rlplugin.dll", D2RLoaderExtensionKind.Plugin));
+
+        profile.LaunchExperience = LaunchExperience.Ladder;
+        Write("mods/ReimaginedLadder/rl/plugins/custom-qol.rlplugin.dll");
+        var ladderRlConfig = Write("mods/ReimaginedLadder/rl/config/custom-qol.toml", "enabled = true");
+        var ladderRlEntry = D2RLoaderConfigService.CreateLadderExtensionInfo(
+            profile, "Custom QoL", "custom-qol.rlplugin.dll", D2RLoaderExtensionKind.Plugin, isLadderDisabled: false);
+        Assert.True(D2RLoaderConfigService.HasExistingConfig(profile, ladderRlEntry));
+        var resolved = D2RLoaderConfigService.Resolve(profile, ladderRlEntry);
+        Assert.Equal(ladderRlConfig, resolved.File);
+        Assert.Equal(ladderRlConfig, D2RLoaderConfigService.ValidateSelection(profile, resolved, ladderRlConfig));
+
+        var bundle = new LadderBundleResponse(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            1,
+            2,
+            "published",
+            new string('0', 64),
+            new string('0', 64),
+            "sig",
+            "key",
+            100,
+            new LadderBundleCompatibility("0.19.0", "1.5.0", "", "", "2.1.0", "1.6"),
+            [
+                new LadderBundleManifestFile(
+                    "mods/Reimagined/rl/config/signed-rl-rule.toml",
+                    "mods/Reimagined/rl/config/signed-rl-rule.toml",
+                    "signed-rl-rule.toml",
+                    10,
+                    new string('a', 64)),
+                new LadderBundleManifestFile(
+                    "mods/Reimagined/rl/config/filter.json",
+                    "mods/Reimagined/rl/config/filter.json",
+                    "filter.json",
+                    10,
+                    new string('b', 64))
+            ],
+            [],
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            null,
+            "/download");
+
+        Assert.True(D2RLoaderConfigService.IsLockedLadderExtension("signed-rl-rule.rlplugin.dll", D2RLoaderExtensionKind.Plugin, bundle));
+        var signedRlRuleConfig = Write("mods/ReimaginedLadder/rl/config/signed-rl-rule.toml", "rule = 1");
+        Assert.True(D2RLoaderConfigService.IsLockedLadderConfigPath(signedRlRuleConfig, bundle));
+        Assert.Throws<InvalidOperationException>(() => D2RLoaderConfigService.ValidateSelection(profile, resolved, signedRlRuleConfig, bundle));
+        Assert.False(D2RLoaderConfigService.IsLockedLadderConfigPath(Path.Combine(game, "mods/ReimaginedLadder/rl/config/filter.json"), bundle));
+        Assert.False(D2RLoaderConfigService.IsLockedLadderConfigPath(Path.Combine(game, "mods/ReimaginedLadder/rl/config/filter/Strict.json"), bundle));
+    }
+
     public void Dispose() { if (Directory.Exists(game)) Directory.Delete(game, true); }
 }

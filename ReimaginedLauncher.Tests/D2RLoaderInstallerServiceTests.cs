@@ -46,6 +46,37 @@ public sealed class D2RLoaderInstallerServiceTests : IDisposable
     }
 
     [Fact]
+    public void InstallerPreservesExistingUserManagedRlPaths()
+    {
+        var archivePath = CreateArchive(
+            ("ReimaginedHost.exe", "new-host"),
+            ("rl/config/rl.toml", "default-rl-config"),
+            ("rl/plugins/custom.rlplugin.dll", "default-plugin"),
+            ("rl/patches/custom.json", "default-patch"),
+            ("rl/data/runtime.bin", "new-runtime"));
+        var stagingDirectory = Path.Combine(_testDirectory, "staging-rl");
+        var installDirectory = Path.Combine(_testDirectory, "install-rl");
+        Directory.CreateDirectory(Path.Combine(installDirectory, "rl", "config"));
+        Directory.CreateDirectory(Path.Combine(installDirectory, "rl", "plugins"));
+        Directory.CreateDirectory(Path.Combine(installDirectory, "rl", "patches"));
+        File.WriteAllText(Path.Combine(installDirectory, "rl", "config", "rl.toml"), "user-rl-config");
+        File.WriteAllText(Path.Combine(installDirectory, "rl", "plugins", "custom.rlplugin.dll"), "user-plugin");
+        File.WriteAllText(Path.Combine(installDirectory, "rl", "patches", "custom.json"), "user-patch");
+
+        D2RLoaderInstallerService.ExtractArchive(archivePath, stagingDirectory);
+        D2RLoaderInstallerService.InstallExtractedFiles(
+            stagingDirectory,
+            installDirectory,
+            executableName: D2RLoaderInstallerService.ExecutableName(LadderLoaderType.ReimaginedLoader));
+
+        Assert.Equal("new-host", File.ReadAllText(Path.Combine(installDirectory, "ReimaginedHost.exe")));
+        Assert.Equal("user-rl-config", File.ReadAllText(Path.Combine(installDirectory, "rl", "config", "rl.toml")));
+        Assert.Equal("user-plugin", File.ReadAllText(Path.Combine(installDirectory, "rl", "plugins", "custom.rlplugin.dll")));
+        Assert.Equal("user-patch", File.ReadAllText(Path.Combine(installDirectory, "rl", "patches", "custom.json")));
+        Assert.Equal("new-runtime", File.ReadAllText(Path.Combine(installDirectory, "rl", "data", "runtime.bin")));
+    }
+
+    [Fact]
     public void InstallerIgnoresReadOnlyUnixPermissionsStoredInTheArchive()
     {
         if (OperatingSystem.IsWindows()) return;

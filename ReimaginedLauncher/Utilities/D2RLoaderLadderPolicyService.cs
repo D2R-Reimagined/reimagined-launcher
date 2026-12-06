@@ -82,7 +82,7 @@ public static partial class D2RLoaderService
         CancellationToken cancellationToken = default)
     {
         var initialInventory = Discover(installDirectory, LaunchExperience.Ladder);
-        var restoredCount = RestoreDisabledRoot(initialInventory.ModRoot);
+        var restoredCount = RestoreDisabledRoots(initialInventory.ModRoot);
         var inventory = Discover(installDirectory, LaunchExperience.Ladder);
         var matches = await MatchApprovalsAsync(inventory.Extensions, approvals, cancellationToken);
         var approvalByPath = matches.ToDictionary(
@@ -145,24 +145,31 @@ public static partial class D2RLoaderService
     public static int RestoreLadderDisabledExtensions(string? installDirectory, LaunchExperience experience = LaunchExperience.Online)
     {
         var inventory = Discover(installDirectory, experience);
-        return RestoreDisabledRoot(inventory.GlobalRoot)
-               + RestoreDisabledRoot(inventory.ModRoot);
+        return RestoreDisabledRoots(inventory.GlobalRoot)
+               + RestoreDisabledRoots(inventory.ModRoot);
     }
 
     private static D2RLoaderInventory DiscoverForLadderPolicy(string? installDirectory)
     {
         var inventory = Discover(installDirectory, LaunchExperience.Ladder);
         var extensions = inventory.Extensions.ToList();
-        AddExtensions(
-            extensions,
-            Path.Combine(inventory.GlobalRoot, LadderDisabledFolderName),
-            D2RLoaderExtensionScope.Global,
-            isLadderDisabled: true);
-        AddExtensions(
-            extensions,
-            Path.Combine(inventory.ModRoot, LadderDisabledFolderName),
-            D2RLoaderExtensionScope.Reimagined,
-            isLadderDisabled: true);
+        foreach (var globalRoot in GetLoaderRoots(inventory.GlobalRoot))
+        {
+            AddExtensions(
+                extensions,
+                Path.Combine(globalRoot, LadderDisabledFolderName),
+                D2RLoaderExtensionScope.Global,
+                isLadderDisabled: true);
+        }
+
+        foreach (var modRoot in GetLoaderRoots(inventory.ModRoot))
+        {
+            AddExtensions(
+                extensions,
+                Path.Combine(modRoot, LadderDisabledFolderName),
+                D2RLoaderExtensionScope.Reimagined,
+                isLadderDisabled: true);
+        }
 
         return new D2RLoaderInventory
         {
@@ -181,13 +188,16 @@ public static partial class D2RLoaderService
     internal static IReadOnlyList<D2RLoaderExtensionInfo> DiscoverLadderModExtensions(string ladderModRoot)
     {
         var extensions = new List<D2RLoaderExtensionInfo>();
-        var loaderRoot = Path.Combine(ladderModRoot, LoaderFolderName);
-        AddExtensions(extensions, loaderRoot, D2RLoaderExtensionScope.Reimagined, isLadderDisabled: false);
-        AddExtensions(
-            extensions,
-            Path.Combine(loaderRoot, LadderDisabledFolderName),
-            D2RLoaderExtensionScope.Reimagined,
-            isLadderDisabled: true);
+        foreach (var loaderFolder in new[] { LoaderFolderName, ReimaginedLoaderFolderName })
+        {
+            var loaderRoot = Path.Combine(ladderModRoot, loaderFolder);
+            AddExtensions(extensions, loaderRoot, D2RLoaderExtensionScope.Reimagined, isLadderDisabled: false);
+            AddExtensions(
+                extensions,
+                Path.Combine(loaderRoot, LadderDisabledFolderName),
+                D2RLoaderExtensionScope.Reimagined,
+                isLadderDisabled: true);
+        }
 
         return extensions
             .GroupBy(extension => (extension.Kind, Name: extension.FileName.ToUpperInvariant()))
@@ -243,9 +253,7 @@ public static partial class D2RLoaderService
         D2RLoaderInventory inventory,
         D2RLoaderExtensionInfo extension)
     {
-        var root = extension.Scope == D2RLoaderExtensionScope.Global
-            ? inventory.GlobalRoot
-            : inventory.ModRoot;
+        var root = ResolveExtensionLoaderRoot(inventory, extension);
         var kindFolder = extension.Kind == D2RLoaderExtensionKind.Plugin ? "plugins" : "patches";
         var disabledDirectory = Path.Combine(root, LadderDisabledFolderName, kindFolder);
         var destination = Path.Combine(disabledDirectory, extension.FileName);
@@ -254,6 +262,51 @@ public static partial class D2RLoaderService
         // The active copy is authoritative. A held copy can be left behind by an
         // interrupted policy change or by moving the extension between scopes.
         File.Move(extension.FilePath, destination, overwrite: true);
+    }
+
+    private static string ResolveExtensionLoaderRoot(
+        D2RLoaderInventory inventory,
+        D2RLoaderExtensionInfo extension)
+    {
+        var primaryRoot = extension.Scope == D2RLoaderExtensionScope.Global
+            ? inventory.GlobalRoot
+            : inventory.ModRoot;
+        var rlRoot = GetSiblingReimaginedLoaderRoot(primaryRoot);
+        var rlPrefix = Path.GetFullPath(rlRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.IsNullOrWhiteSpace(extension.FilePath)
+            && Path.GetFullPath(extension.FilePath).StartsWith(rlPrefix, comparison))
+        {
+            return rlRoot;
+        }
+
+        return primaryRoot;
+    }
+
+    private static int RestoreDisabledRoots(string primaryLoaderRoot)
+    {
+        var restored = 0;
+        foreach (var root in GetLoaderRoots(primaryLoaderRoot))
+        {
+            restored += RestoreDisabledRoot(root);
+        }
+
+        return restored;
+    }
+
+    private static IEnumerable<string> GetLoaderRoots(string primaryLoaderRoot)
+    {
+        yield return primaryLoaderRoot;
+        yield return GetSiblingReimaginedLoaderRoot(primaryLoaderRoot);
+    }
+
+    private static string GetSiblingReimaginedLoaderRoot(string primaryLoaderRoot)
+    {
+        var parent = Path.GetDirectoryName(primaryLoaderRoot);
+        return string.IsNullOrEmpty(parent)
+            ? ReimaginedLoaderFolderName
+            : Path.Combine(parent, ReimaginedLoaderFolderName);
     }
 
     private static int RestoreDisabledRoot(string root)

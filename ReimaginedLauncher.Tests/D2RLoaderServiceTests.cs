@@ -66,6 +66,7 @@ public sealed class D2RLoaderServiceTests : IDisposable
     [InlineData("D2RL-chat-relay.dll", "Chat Relay")]
     [InlineData("d2rl-maps.dll", "Maps")]
     [InlineData("custom-plugin.dll", "Custom Plugin")]
+    [InlineData("charm-inv.rlplugin.dll", "Charm Inv")]
     public void DiscoverPreservesFullPluginNameWithoutMetadata(string fileName, string expectedName)
     {
         File.WriteAllBytes(CreatePath("D2RLoader.exe"), [0]);
@@ -74,6 +75,103 @@ public sealed class D2RLoaderServiceTests : IDisposable
         var plugin = Assert.Single(D2RLoaderService.Discover(_installDirectory).Plugins);
 
         Assert.Equal(expectedName, plugin.Name);
+    }
+
+    [Fact]
+    public async Task ReimaginedHostOnlyInstallDiscoversAndAppliesLadderPolicyAcrossRlAndD2RLoader()
+    {
+        File.WriteAllBytes(CreatePath("ReimaginedHost.exe"), [0]);
+        File.WriteAllText(
+            CreatePath("rl", "config", "rl.toml"),
+            "[rl.advanced]\nallow_global_extensions = false\nallow_mod_extensions = true\n");
+        var requiredNative = CreatePath("mods", "ReimaginedLadder", "rl", "plugins", "charm-inv.rlplugin.dll");
+        var optionalNative = CreatePath("mods", "ReimaginedLadder", "rl", "plugins", "optional.rlplugin.dll");
+        var globalRlPlugin = CreatePath("rl", "plugins", "global-native.rlplugin.dll");
+        var globalLegacyPlugin = CreatePath("d2rloader", "plugins", "global-legacy.dll");
+        File.WriteAllBytes(requiredNative, [1, 2, 3]);
+        File.WriteAllBytes(optionalNative, [4, 5, 6]);
+        File.WriteAllBytes(globalRlPlugin, [7, 8, 9]);
+        File.WriteAllBytes(globalLegacyPlugin, [10, 11, 12]);
+
+        Assert.False(D2RLoaderService.IsInstalled(_installDirectory));
+        Assert.True(D2RLoaderService.HasAnyLoaderInstalled(_installDirectory));
+
+        var inventory = D2RLoaderService.Discover(_installDirectory, LaunchExperience.Ladder);
+        Assert.False(inventory.IsInstalled);
+        Assert.False(inventory.AllowGlobalExtensions);
+        Assert.True(inventory.AllowModExtensions);
+        Assert.Contains(inventory.Plugins, p => p.FileName == "charm-inv.rlplugin.dll" && p.Name == "Charm Inv" && p.Scope == D2RLoaderExtensionScope.Reimagined);
+        Assert.Contains(inventory.Plugins, p => p.FileName == "global-native.rlplugin.dll" && p.Scope == D2RLoaderExtensionScope.Global);
+
+        var disabledGlobals = D2RLoaderService.DisableGlobalExtensionsForLadder(_installDirectory);
+        Assert.Equal(2, disabledGlobals);
+        Assert.False(File.Exists(globalRlPlugin));
+        Assert.False(File.Exists(globalLegacyPlugin));
+        Assert.True(File.Exists(CreatePath("rl", "ladder-disabled", "plugins", "global-native.rlplugin.dll")));
+        Assert.True(File.Exists(CreatePath("d2rloader", "ladder-disabled", "plugins", "global-legacy.dll")));
+        Assert.False(File.Exists(CreatePath("d2rloader", "ladder-disabled", "plugins", "global-native.rlplugin.dll")));
+
+        var requiredApproval = new LadderExtensionApproval(
+            Guid.NewGuid(),
+            "Charm Inv",
+            "charm-inv.rlplugin.dll",
+            ComputeSha256(requiredNative),
+            D2RLoaderExtensionKind.Plugin,
+            IsRequired: true);
+        var optionalApproval = new LadderExtensionApproval(
+            Guid.NewGuid(),
+            "Optional Native",
+            "optional.rlplugin.dll",
+            ComputeSha256(optionalNative),
+            D2RLoaderExtensionKind.Plugin,
+            IsRequired: false);
+
+        var result = await D2RLoaderService.ApplyLadderPolicyAsync(
+            _installDirectory,
+            [requiredApproval, optionalApproval],
+            new HashSet<Guid>());
+
+        Assert.True(File.Exists(requiredNative));
+        Assert.False(File.Exists(optionalNative));
+        Assert.True(File.Exists(CreatePath("mods", "ReimaginedLadder", "rl", "ladder-disabled", "plugins", "optional.rlplugin.dll")));
+        Assert.False(File.Exists(CreatePath("mods", "ReimaginedLadder", "d2rloader", "ladder-disabled", "plugins", "optional.rlplugin.dll")));
+        Assert.Single(result.UnselectedMoved);
+
+        var preview = await D2RLoaderService.PreviewLadderPolicyAsync(_installDirectory, [requiredApproval, optionalApproval]);
+        Assert.Contains(preview.ApprovedExtensions, s => s.Approval.Id == optionalApproval.Id && s.IsInstalled && s.IsLadderDisabled);
+
+        var modExtensions = D2RLoaderService.DiscoverLadderModExtensions(Path.Combine(_installDirectory, "mods", "ReimaginedLadder"));
+        Assert.Contains(modExtensions, e => e.FileName == "charm-inv.rlplugin.dll" && !e.IsLadderDisabled);
+        Assert.Contains(modExtensions, e => e.FileName == "optional.rlplugin.dll" && e.IsLadderDisabled);
+
+        var restored = D2RLoaderService.RestoreLadderDisabledExtensions(_installDirectory, LaunchExperience.Ladder);
+        Assert.Equal(3, restored);
+        Assert.True(File.Exists(globalRlPlugin));
+        Assert.True(File.Exists(globalLegacyPlugin));
+        Assert.True(File.Exists(optionalNative));
+    }
+
+    [Fact]
+    public void LaunchSettingsUpdateExistingRlTomlAlongsideD2RLoaderToml()
+    {
+        var rlToml = CreatePath("rl", "config", "rl.toml");
+        File.WriteAllText(rlToml, "[rl]\ndefault_mod = \"OldMod\"\nshow_tcpip_button = false\n");
+
+        D2RLoaderService.SetDefaultMod(_installDirectory, LaunchExperience.Ladder);
+        D2RLoaderService.EnableExtensionDetailLogs(_installDirectory);
+
+        var updatedRl = File.ReadAllText(rlToml);
+        Assert.Contains("[rl]", updatedRl);
+        Assert.Contains("default_mod = \"ReimaginedLadder\"", updatedRl);
+        Assert.Contains("show_tcpip_button = true", updatedRl);
+        Assert.Contains("[rl.developer.logs]", updatedRl);
+        Assert.Contains("enabled = true", updatedRl);
+        Assert.Contains("extension_details = true", updatedRl);
+        Assert.DoesNotContain("[d2rloader]", updatedRl);
+
+        var updatedLegacy = File.ReadAllText(Path.Combine(_installDirectory, "d2rloader", "config", "d2rloader.toml"));
+        Assert.Contains("[d2rloader]", updatedLegacy);
+        Assert.Contains("default_mod = \"ReimaginedLadder\"", updatedLegacy);
     }
 
     [Fact]

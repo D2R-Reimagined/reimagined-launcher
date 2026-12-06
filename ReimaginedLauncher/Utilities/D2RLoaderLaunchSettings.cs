@@ -8,7 +8,10 @@ namespace ReimaginedLauncher.Utilities;
 public static partial class D2RLoaderService
 {
     internal static void SetDefaultMod(string installDirectory, LaunchExperience experience)
-        => UpdateLoaderConfig(installDirectory, existing => UpdateDefaultMod(existing, experience));
+        => UpdateLoaderConfig(
+            installDirectory,
+            existing => UpdateDefaultMod(existing, experience),
+            existing => UpdateDefaultMod(existing, experience, "rl"));
 
     /// <summary>
     /// D2RLoader's developer log details, which a d2rds reads back from the log to
@@ -16,17 +19,35 @@ public static partial class D2RLoaderService
     /// The local d2rds rig turns them on; client and server share this file.
     /// </summary>
     internal static void EnableExtensionDetailLogs(string installDirectory)
-        => UpdateLoaderConfig(installDirectory, UpdateExtensionDetailLogs);
+        => UpdateLoaderConfig(
+            installDirectory,
+            UpdateExtensionDetailLogs,
+            existing => UpdateExtensionDetailLogs(existing, "rl.developer.logs"));
 
     internal static string UpdateExtensionDetailLogs(string toml)
+        => UpdateExtensionDetailLogs(toml, "d2rloader.developer.logs");
+
+    private static string UpdateExtensionDetailLogs(string toml, string section)
+        => UpdateTomlSetting(UpdateTomlSetting(toml, section, "enabled", "true"), section, "extension_details", "true");
+
+    private static void UpdateLoaderConfig(
+        string installDirectory,
+        Func<string, string> updateD2RLoader,
+        Func<string, string> updateReimaginedLoader)
     {
-        const string section = "d2rloader.developer.logs";
-        return UpdateTomlSetting(UpdateTomlSetting(toml, section, "enabled", "true"), section, "extension_details", "true");
+        WriteUpdatedConfig(
+            Path.Combine(installDirectory, "d2rloader", "config", "d2rloader.toml"),
+            updateD2RLoader);
+
+        var rlPath = Path.Combine(installDirectory, "rl", "config", "rl.toml");
+        if (File.Exists(rlPath))
+        {
+            WriteUpdatedConfig(rlPath, updateReimaginedLoader);
+        }
     }
 
-    private static void UpdateLoaderConfig(string installDirectory, Func<string, string> update)
+    private static void WriteUpdatedConfig(string path, Func<string, string> update)
     {
-        var path = Path.Combine(installDirectory, "d2rloader", "config", "d2rloader.toml");
         var existing = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
         var updated = update(existing);
         if (updated == existing) return;
@@ -44,15 +65,15 @@ public static partial class D2RLoaderService
     }
 
     internal static string UpdateDefaultMod(string toml, LaunchExperience experience)
+        => UpdateDefaultMod(toml, experience, "d2rloader");
+
+    private static string UpdateDefaultMod(string toml, LaunchExperience experience, string sectionName)
     {
-        var updated = UpdateLoaderSetting(toml, "default_mod", $"\"{ModInstallationPaths.ModName(experience)}\"");
+        var updated = UpdateTomlSetting(toml, sectionName, "default_mod", $"\"{ModInstallationPaths.ModName(experience)}\"");
         return experience is LaunchExperience.Ladder or LaunchExperience.Online
-            ? UpdateLoaderSetting(updated, "show_tcpip_button", "true")
+            ? UpdateTomlSetting(updated, sectionName, "show_tcpip_button", "true")
             : updated;
     }
-
-    private static string UpdateLoaderSetting(string toml, string key, string value)
-        => UpdateTomlSetting(toml, "d2rloader", key, value);
 
     private static string UpdateTomlSetting(string toml, string sectionName, string key, string value)
     {

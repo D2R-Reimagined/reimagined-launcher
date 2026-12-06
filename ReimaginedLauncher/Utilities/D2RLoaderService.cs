@@ -136,6 +136,7 @@ public static partial class D2RLoaderService
 {
     private const string LoaderExecutableName = "D2RLoader.exe";
     private const string LoaderFolderName = "d2rloader";
+    private const string ReimaginedLoaderFolderName = "rl";
 
     public static string? GetLoaderPath(string? installDirectory)
     {
@@ -154,25 +155,46 @@ public static partial class D2RLoaderService
         return !string.IsNullOrWhiteSpace(loaderPath) && File.Exists(loaderPath);
     }
 
+    internal static bool HasAnyLoaderInstalled(string? installDirectory)
+    {
+        var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return false;
+        }
+
+        return File.Exists(Path.Combine(normalized, LoaderExecutableName))
+               || File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
+    }
+
     public static D2RLoaderInventory Discover(string? installDirectory, LaunchExperience experience = LaunchExperience.Online, bool includeManualDisabled = false)
     {
         var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory) ?? string.Empty;
         var loaderPath = Path.Combine(normalized, LoaderExecutableName);
         var globalRoot = Path.Combine(normalized, LoaderFolderName);
-        var modRoot = Path.Combine(normalized, "mods", ModInstallationPaths.ModName(experience), LoaderFolderName);
-        var installed = File.Exists(loaderPath);
+        var globalRlRoot = Path.Combine(normalized, ReimaginedLoaderFolderName);
+        var modDirectory = Path.Combine(normalized, "mods", ModInstallationPaths.ModName(experience));
+        var modRoot = Path.Combine(modDirectory, LoaderFolderName);
+        var modRlRoot = Path.Combine(modDirectory, ReimaginedLoaderFolderName);
+        var installed = !string.IsNullOrWhiteSpace(normalized) && File.Exists(loaderPath);
+        var hasReimaginedLoader = !string.IsNullOrWhiteSpace(normalized)
+                                  && File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
         var extensions = new List<D2RLoaderExtensionInfo>();
 
-        if (installed)
+        if (installed || hasReimaginedLoader)
         {
             AddExtensions(extensions, globalRoot, D2RLoaderExtensionScope.Global, includeManualDisabled: includeManualDisabled);
+            AddExtensions(extensions, globalRlRoot, D2RLoaderExtensionScope.Global, includeManualDisabled: includeManualDisabled);
             AddExtensions(extensions, modRoot, D2RLoaderExtensionScope.Reimagined, includeManualDisabled: includeManualDisabled);
+            AddExtensions(extensions, modRlRoot, D2RLoaderExtensionScope.Reimagined, includeManualDisabled: includeManualDisabled);
         }
 
         foreach (var group in extensions.GroupBy(extension => (extension.Scope, extension.Kind, Name: extension.FileName.ToUpperInvariant())))
             if (group.Count() > 1) foreach (var extension in group) extension.HasToggleConflict = true;
 
-        var (allowGlobal, allowMod) = ReadExtensionSettings(Path.Combine(globalRoot, "config", "d2rloader.toml"));
+        var rlSettingsPath = Path.Combine(globalRlRoot, "config", "rl.toml");
+        var d2rLoaderSettingsPath = Path.Combine(globalRoot, "config", "d2rloader.toml");
+        var (allowGlobal, allowMod) = ReadExtensionSettings(File.Exists(rlSettingsPath) ? rlSettingsPath : d2rLoaderSettingsPath);
 
         return new D2RLoaderInventory
         {
@@ -561,7 +583,10 @@ public static partial class D2RLoaderService
 
     private static string HumanizePluginName(string value)
     {
-        var withoutPrefix = PluginPrefixRegex().Replace(value, string.Empty);
+        var withoutSuffix = value.EndsWith(".rlplugin", StringComparison.OrdinalIgnoreCase)
+            ? value[..^".rlplugin".Length]
+            : value;
+        var withoutPrefix = PluginPrefixRegex().Replace(withoutSuffix, string.Empty);
         var words = SeparatorRegex().Replace(withoutPrefix, " ").Trim();
         return string.IsNullOrWhiteSpace(words)
             ? value

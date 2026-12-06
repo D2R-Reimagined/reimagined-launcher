@@ -27,6 +27,7 @@ namespace ReimaginedLauncher.Utilities;
 public sealed class D2RLoaderPluginPackage
 {
     private const string LoaderFolderName = "d2rloader";
+    private const string ReimaginedLoaderFolderName = "rl";
     private readonly string _modName;
 
     private readonly string? _bundledPluginPathOverride;
@@ -264,8 +265,27 @@ public sealed class D2RLoaderPluginPackage
     private List<string> ResolveInstalledRoots(string? installDirectory)
     {
         return EnumerateRoots(installDirectory)
-            .Where(root => File.Exists(Path.Combine(root, "plugins", PluginFileName)))
+            .Where(HasInstalledPlugin)
             .ToList();
+    }
+
+    private bool HasInstalledPlugin(string root)
+    {
+        var pluginsDirectory = Path.Combine(root, "plugins");
+        if (File.Exists(Path.Combine(pluginsDirectory, PluginFileName)))
+        {
+            return true;
+        }
+
+        var nativeById = $"{PluginId}.rlplugin.dll";
+        if (File.Exists(Path.Combine(pluginsDirectory, nativeById)))
+        {
+            return true;
+        }
+
+        var nativeByFileName = $"{Path.GetFileNameWithoutExtension(PluginFileName)}.rlplugin.dll";
+        return !string.Equals(nativeByFileName, nativeById, StringComparison.OrdinalIgnoreCase)
+               && File.Exists(Path.Combine(pluginsDirectory, nativeByFileName));
     }
 
     /// <summary>Loader roots that already carry a config, installed or not.</summary>
@@ -285,6 +305,8 @@ public sealed class D2RLoaderPluginPackage
         }
 
         yield return Path.Combine(normalized, "mods", _modName, LoaderFolderName);
+        yield return Path.Combine(normalized, "mods", _modName, ReimaginedLoaderFolderName);
         yield return Path.Combine(normalized, LoaderFolderName);
+        yield return Path.Combine(normalized, ReimaginedLoaderFolderName);
     }
 }

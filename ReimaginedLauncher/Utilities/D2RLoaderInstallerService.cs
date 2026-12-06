@@ -538,7 +538,10 @@ public sealed class D2RLoaderInstallerService
         var normalized = relativePath.Replace('\\', '/');
         return normalized.StartsWith("d2rloader/config/", StringComparison.OrdinalIgnoreCase)
                || normalized.StartsWith("d2rloader/plugins/", StringComparison.OrdinalIgnoreCase)
-               || normalized.StartsWith("d2rloader/patches/", StringComparison.OrdinalIgnoreCase);
+               || normalized.StartsWith("d2rloader/patches/", StringComparison.OrdinalIgnoreCase)
+               || normalized.StartsWith("rl/config/", StringComparison.OrdinalIgnoreCase)
+               || normalized.StartsWith("rl/plugins/", StringComparison.OrdinalIgnoreCase)
+               || normalized.StartsWith("rl/patches/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void TryDeleteDirectory(string path)
