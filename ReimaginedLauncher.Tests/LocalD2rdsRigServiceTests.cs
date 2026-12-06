@@ -37,6 +37,9 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         Write("mods/ReimaginedLadder/d2rloader/config/server-saves.toml", "launcher config");
         Write("mods/ReimaginedLadder/d2rloader/logs/d2rds.log", "log");
         Write("mods/ReimaginedLadder/ReimaginedLadder.mpq/data/global/.DISABLE_DEBUG", "");
+        Write("mods/Reimagined/rl/config/season2-crafting.toml", "player native config");
+        Write("mods/ReimaginedLadder/rl/config/season2-crafting.toml", "rig native config");
+        Write("mods/ReimaginedLadder/rl/logs/reimagined-runtime-1.log", "log");
 
         var first = LocalD2rdsRigService.Mirror(_install);
 
@@ -52,6 +55,9 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         Assert.False(File.Exists(Ladder("d2rloader/config/maps.toml")));
         Assert.Equal("launcher config", File.ReadAllText(Ladder("d2rloader/config/server-saves.toml")));
         Assert.True(File.Exists(Ladder("d2rloader/logs/d2rds.log")));
+        // The Reimagined Loader's native plugin settings and logs are kept the same way.
+        Assert.Equal("rig native config", File.ReadAllText(Ladder("rl/config/season2-crafting.toml")));
+        Assert.True(File.Exists(Ladder("rl/logs/reimagined-runtime-1.log")));
         // Debug tools and cheats on: the packed ladder's marker does not survive.
         Assert.False(File.Exists(Ladder("ReimaginedLadder.mpq/data/global/.DISABLE_DEBUG")));
 

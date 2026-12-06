@@ -51,7 +51,10 @@ public static class LocalD2rdsRigService
 
     // Never mirrored, never removed: the launcher writes configs (some hold
     // tokens), logs are the game's, ladder-disabled is the extension policy's.
-    private static readonly string[] KeptPrefixes = ["d2rloader/config/", "d2rloader/logs/", "d2rloader/ladder-disabled/"];
+    // rl/config and rl/logs are the Reimagined Loader's own: native plugins keep
+    // their settings and logs there, and a hand-edited setting must outlive a start.
+    private static readonly string[] KeptPrefixes =
+        ["d2rloader/config/", "d2rloader/logs/", "d2rloader/ladder-disabled/", "rl/config/", "rl/logs/"];
     private static readonly string[] SkippedExtensions = [".pdb", ".ilk", ".exp", ".lib", ".bak", ".tmp"];
 
     // Plugins that talk to the API but have no launcher config step: pointed at
