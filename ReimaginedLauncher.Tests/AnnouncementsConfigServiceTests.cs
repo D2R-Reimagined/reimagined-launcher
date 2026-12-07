@@ -120,7 +120,7 @@ public sealed class AnnouncementsConfigServiceTests : IDisposable
         await AnnouncementsConfigService.EnableAsync(
             _installDirectory, new AnnouncementsLaunchSettings(ApiBaseUrl, AccessToken), LaunchExperience.Online);
         await AnnouncementsConfigService.EnableAsync(
-            _installDirectory, new AnnouncementsLaunchSettings(ApiBaseUrl, AccessToken), LaunchExperience.Ladder);
+            _installDirectory, new AnnouncementsLaunchSettings(ApiBaseUrl, AccessToken, "old-ladder"), LaunchExperience.Ladder);
 
         Assert.True(await AnnouncementsConfigService.DisableAsync(_installDirectory));
 
@@ -129,6 +129,8 @@ public sealed class AnnouncementsConfigServiceTests : IDisposable
             var toml = await File.ReadAllTextAsync(ConfigPathIn(root));
             Assert.Contains("enabled = false", toml, StringComparison.Ordinal);
             Assert.Contains("access_token = \"\"", toml, StringComparison.Ordinal);
+            Assert.Contains("ladder_id = \"\"", toml, StringComparison.Ordinal);
+            Assert.DoesNotContain("old-ladder", toml, StringComparison.Ordinal);
             Assert.DoesNotContain(AccessToken, toml, StringComparison.Ordinal);
         }
     }

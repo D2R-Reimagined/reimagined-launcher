@@ -53,6 +53,7 @@ public static class GameSessionSecretsService
     internal static readonly IReadOnlyList<string> ScrubbedPluginIds =
     [
         AnnouncementsConfigService.PluginId,
+        AsyncTradeConfigService.PluginId,
         ChatRelayConfigService.PluginId,
         GlobalChatConfigService.PluginId,
         HardcoreDeathsConfigService.PluginId,

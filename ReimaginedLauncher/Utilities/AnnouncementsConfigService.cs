@@ -71,7 +71,8 @@ public static class AnnouncementsConfigService
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["enabled"] = "false",
-            ["access_token"] = D2RLoaderPluginPackage.BlankSecret
+            ["access_token"] = D2RLoaderPluginPackage.BlankSecret,
+            ["ladder_id"] = "\"\""
         };
 
         var normalDisabled = await NormalPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken);

@@ -2813,6 +2813,7 @@ public partial class LaunchView : UserControl
             await ConfigureHardcoreDeathsAsync(profile, gameToken);
             await ConfigureTradeNotificationsAsync(profile, gameToken);
             await ConfigureTradePriceCheckAsync(profile, gameToken);
+            await ConfigureAsyncTradeAsync(profile, gameToken);
             await ConfigureReimaginedFeedbackAsync(profile, gameToken);
             await ConfigureAnnouncementsAsync(profile, gameToken);
             await ConfigureSupporterPortalsAsync(profile, gameToken);
@@ -3153,6 +3154,37 @@ public partial class LaunchView : UserControl
         catch (Exception exception)
         {
             LaunchDiagnostics.Log($"trade-price-check: configuration failed ({exception.Message}).");
+        }
+    }
+
+    private async Task ConfigureAsyncTradeAsync(InstallationProfile profile, string? gameToken)
+    {
+        try
+        {
+            await AsyncTradeConfigService.DisableAsync(profile.InstallDirectory);
+            if (!AsyncTradeConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
+            if (!AsyncTradeConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience)) return;
+            if (string.IsNullOrWhiteSpace(gameToken))
+            {
+                LaunchDiagnostics.Log("async-trade: no signed-in account; async trade is off for this launch.");
+                return;
+            }
+            var ladderId = (profile.SelectedLadderId ?? SelectedLadder?.Id)?.ToString();
+            if (string.IsNullOrWhiteSpace(ladderId))
+            {
+                LaunchDiagnostics.Log("async-trade: no active ladder selected; async trade is off for this launch.");
+                return;
+            }
+            var settings = new AsyncTradeLaunchSettings(
+                _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), ladderId);
+            if (!await AsyncTradeConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+                LaunchDiagnostics.Log("async-trade: configuration could not be written.");
+            else
+                LaunchDiagnostics.Log($"async-trade configured for {profile.LaunchExperience} at {settings.ApiBaseUrl} (ladder {ladderId}).");
+        }
+        catch (Exception exception)
+        {
+            LaunchDiagnostics.Log($"async-trade: configuration failed ({exception.Message}).");
         }
     }
 

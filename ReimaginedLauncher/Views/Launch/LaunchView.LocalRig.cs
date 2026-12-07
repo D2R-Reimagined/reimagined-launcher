@@ -209,6 +209,7 @@ public partial class LaunchView
             await ConfigureHardcoreDeathsAsync(rigProfile, gameToken.AccessToken);
             await ConfigureTradeNotificationsAsync(rigProfile, gameToken.AccessToken);
             await ConfigureTradePriceCheckAsync(rigProfile, gameToken.AccessToken);
+            await ConfigureAsyncTradeAsync(rigProfile, gameToken.AccessToken);
             await ConfigureReimaginedFeedbackAsync(rigProfile, gameToken.AccessToken);
             await ConfigureAnnouncementsAsync(rigProfile, gameToken.AccessToken);
             await ConfigureSupporterPortalsAsync(rigProfile, gameToken.AccessToken);
