@@ -649,7 +649,9 @@ public partial class LaunchView : UserControl
         LaunchCommandText.Text = LauncherService.BuildLaunchCommand(
             loaderType: profile.LaunchExperience == LaunchExperience.Ladder
                 ? SelectedLadder?.LoaderType ?? LadderLoaderType.D2RLoader
-                : LadderLoaderType.D2RLoader);
+                : (!D2RLoaderService.IsInstalled(profile.InstallDirectory) && _loaderInventory?.HasReimaginedLoader == true
+                    ? LadderLoaderType.ReimaginedLoader
+                    : LadderLoaderType.D2RLoader));
 
         if (!_installationOnly) RefreshLocalFeatures();
 
@@ -695,7 +697,9 @@ public partial class LaunchView : UserControl
     {
         if (!string.Equals(current.InstallDirectory, next.InstallDirectory, StringComparison.Ordinal)
             || !string.Equals(current.ModRoot, next.ModRoot, StringComparison.Ordinal)
+            || !string.Equals(current.PreferredModRoot, next.PreferredModRoot, StringComparison.Ordinal)
             || current.IsInstalled != next.IsInstalled
+            || current.HasReimaginedLoader != next.HasReimaginedLoader
             || !string.Equals(current.Version, next.Version, StringComparison.Ordinal)
             || current.AllowGlobalExtensions != next.AllowGlobalExtensions
             || current.AllowModExtensions != next.AllowModExtensions
@@ -765,6 +769,21 @@ public partial class LaunchView : UserControl
                   + $"{inventory.Patches.Count} patch manifest{(inventory.Patches.Count == 1 ? string.Empty : "s")}."
                 : "Use Download or Update to install this ladder's Reimagined Loader build beside D2R.exe.";
         }
+        else if (profile.LaunchExperience != LaunchExperience.Ladder && !inventory.IsInstalled && inventory.HasReimaginedLoader)
+        {
+            var reimaginedProblem = InstallDirectoryValidator.IsValidInstallDirectory(profile.InstallDirectory)
+                ? LocalD2rdsRigService.ReimaginedLoaderProblem(profile.InstallDirectory!)
+                : "Select the Diablo II: Resurrected folder that contains D2R.exe.";
+            var reimaginedInstalled = reimaginedProblem is null;
+            LoaderStatusBadge.Background = new SolidColorBrush(Color.Parse(reimaginedInstalled ? "#17351D" : "#3A1818"));
+            LoaderStatusBadgeText.Foreground = new SolidColorBrush(Color.Parse(reimaginedInstalled ? "#86D88F" : "#E98B91"));
+            LoaderStatusBadgeText.Text = reimaginedInstalled ? "Reimagined Loader detected" : "INCOMPLETE";
+            LoaderStatusText.Text = reimaginedInstalled
+                ? $"Reimagined Loader detected beside D2R.exe. "
+                  + $"Found {inventory.Plugins.Count} plugin{(inventory.Plugins.Count == 1 ? string.Empty : "s")} and "
+                  + $"{inventory.Patches.Count} patch manifest{(inventory.Patches.Count == 1 ? string.Empty : "s")}."
+                : reimaginedProblem!;
+        }
         else
         {
             LoaderStatusBadge.Background = new SolidColorBrush(Color.Parse(inventory.IsInstalled ? "#17351D" : "#3A1818"));
@@ -786,9 +805,12 @@ public partial class LaunchView : UserControl
             }
             .Where(value => value is not null)
             .ToArray();
+        var usesRlSettings = isReimaginedLadder
+                             || (profile.LaunchExperience != LaunchExperience.Ladder && inventory.UsesReimaginedSettings);
+        var settingsFileName = usesRlSettings ? "rl.toml" : "d2rloader.toml";
         LoaderExtensionPolicyText.Text = disabledScopes.Length == 0
-            ? "Global and Reimagined extension loading are enabled in d2rloader.toml."
-            : $"Disabled by d2rloader.toml: {string.Join(", ", disabledScopes!)}.";
+            ? $"Global and Reimagined extension loading are enabled in {settingsFileName}."
+            : $"Disabled by {settingsFileName}: {string.Join(", ", disabledScopes!)}.";
 
         var canUseOnline = profile.LaunchExperience == LaunchExperience.Ladder
             ? D2RLoaderService.CanUseLadderLoader(
@@ -800,8 +822,9 @@ public partial class LaunchView : UserControl
             : D2RLoaderService.CanUseOnlineExperience(profile, out reason);
         LoaderWarningBanner.IsVisible = !canUseOnline;
         LoaderWarningText.Text = reason ?? string.Empty;
-        OpenLoaderFolderButton.IsEnabled = Directory.Exists(inventory.GlobalRoot);
-        OpenModLoaderFolderButton.IsEnabled = Directory.Exists(inventory.ModRoot)
+        OpenLoaderFolderButton.IsEnabled = Directory.Exists(inventory.PreferredGlobalRoot) || Directory.Exists(inventory.GlobalRoot);
+        OpenModLoaderFolderButton.IsEnabled = Directory.Exists(inventory.PreferredModRoot)
+                                                || Directory.Exists(inventory.ModRoot)
                                                 || Directory.Exists(Path.GetDirectoryName(inventory.ModRoot));
     }
 
@@ -2187,13 +2210,19 @@ public partial class LaunchView : UserControl
 
     private void OnOpenLoaderFolderClick(object? sender, RoutedEventArgs e)
     {
-        OpenFolder(_loaderInventory?.GlobalRoot);
+        var preferred = _loaderInventory?.PreferredGlobalRoot;
+        OpenFolder(Directory.Exists(preferred) ? preferred : _loaderInventory?.GlobalRoot);
     }
 
     private void OnOpenModLoaderFolderClick(object? sender, RoutedEventArgs e)
     {
-        var path = _loaderInventory?.ModRoot;
-        OpenFolder(Directory.Exists(path) ? path : Path.GetDirectoryName(path));
+        var preferred = _loaderInventory?.PreferredModRoot;
+        var legacy = _loaderInventory?.ModRoot;
+        OpenFolder(Directory.Exists(preferred)
+            ? preferred
+            : Directory.Exists(legacy)
+                ? legacy
+                : Path.GetDirectoryName(legacy));
     }
 
     private static void OpenFolder(string? path)
@@ -2640,8 +2669,10 @@ public partial class LaunchView : UserControl
                 return;
             }
 
-            var activeLoaderType = profile.LaunchExperience == LaunchExperience.Ladder
-                ? SelectedLadder?.LoaderType ?? LadderLoaderType.D2RLoader
+            var activeLoaderType = GameLauncherService.ShouldUseReimaginedLoader(
+                    profile,
+                    SelectedLadder?.LoaderType ?? LadderLoaderType.D2RLoader)
+                ? LadderLoaderType.ReimaginedLoader
                 : LadderLoaderType.D2RLoader;
 
             if (D2RLoaderInstallerService.ShouldPromptForInstall(

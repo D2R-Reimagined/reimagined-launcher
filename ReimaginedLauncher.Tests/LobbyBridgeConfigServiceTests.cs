@@ -45,6 +45,20 @@ public sealed class LobbyBridgeConfigServiceTests : IDisposable
         Assert.False(File.Exists(LadderConfigPath));
     }
 
+    [Fact]
+    public async Task ConfiguringForReimaginedLoaderSetsBattleNetLobbyModeInNativeRlConfig()
+    {
+        var rlRoot = Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl");
+        var pluginsDirectory = Path.Combine(rlRoot, "plugins");
+        Directory.CreateDirectory(pluginsDirectory);
+        File.WriteAllBytes(Path.Combine(pluginsDirectory, LobbyBridgeConfigService.NativePluginFileName), [0x4D, 0x5A]);
+
+        await LobbyBridgeConfigService.ConfigureForLadderAsync(_installDirectory, LadderLoaderType.ReimaginedLoader);
+
+        var nativeToml = await File.ReadAllTextAsync(Path.Combine(rlRoot, "config", LobbyBridgeConfigService.ConfigFileName));
+        Assert.Contains("lobby_mode = \"battlenet\"", nativeToml);
+    }
+
     private static void InstallPlugin(string loaderRoot)
     {
         var pluginsDirectory = Path.Combine(loaderRoot, "plugins");

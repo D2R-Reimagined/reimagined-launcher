@@ -449,6 +449,35 @@ public class LadderToNormalCopyServiceTests : IDisposable
         Assert.Contains("port = 1", scrubbedChat);
     }
 
+    [Fact]
+    public async Task CopyAsync_PreservesRlFolderAndScrubsAndKeepsRlConfigs()
+    {
+        SeedMinimalLadderMod();
+        WriteFile(Path.Combine(_ladderModRoot, "rl", "plugins", "charm-inv.rlplugin.dll"), "native");
+        WriteFile(Path.Combine(_ladderModRoot, "rl", "plugins", "charm-inv.plugin.json"), "{\"id\":\"charm-inv\"}");
+        WriteFile(
+            Path.Combine(_ladderModRoot, "rl", "config", "lobby-bridge.toml"),
+            "access_token = \"tok_rl_secret\"\nlobby_mode = \"battlenet\"\n");
+        WriteFile(Path.Combine(_normalModRoot, "rl", "config", "custom.toml"), "custom_rl = true\n");
+
+        var plan = LadderToNormalCopyService.Inspect(_tempDir);
+        Assert.True(plan.HasExistingNormalConfigs);
+
+        await LadderToNormalCopyService.CopyAsync(
+            _tempDir,
+            new HashSet<string>([LadderToNormalCopyService.ExtensionKey(D2RLoaderExtensionKind.Plugin, "charm-inv.rlplugin.dll")], StringComparer.OrdinalIgnoreCase),
+            keepExistingConfigs: true);
+
+        Assert.True(File.Exists(Path.Combine(_normalModRoot, "rl", "plugins", "charm-inv.rlplugin.dll")));
+        Assert.True(File.Exists(Path.Combine(_normalModRoot, "rl", "plugins", "charm-inv.plugin.json")));
+        Assert.False(File.Exists(Path.Combine(_normalModRoot, "d2rloader", "plugins", "charm-inv.rlplugin.dll")));
+        Assert.Equal("custom_rl = true\n", await File.ReadAllTextAsync(Path.Combine(_normalModRoot, "rl", "config", "custom.toml")));
+
+        var scrubbedLobby = await File.ReadAllTextAsync(Path.Combine(_normalModRoot, "rl", "config", "lobby-bridge.toml"));
+        Assert.DoesNotContain("tok_rl_secret", scrubbedLobby);
+        Assert.Contains("lobby_mode = \"battlenet\"", scrubbedLobby);
+    }
+
     private void SeedMinimalLadderMod(string savePath = "ReimaginedLadder/")
     {
         WriteFile(

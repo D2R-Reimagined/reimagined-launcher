@@ -58,6 +58,13 @@ public sealed class D2RLoaderInstallerService
             return false;
         }
 
+        if (experience == LaunchExperience.Online
+            && InstallDirectoryValidator.IsValidInstallDirectory(installDirectory)
+            && LocalD2rdsRigService.ReimaginedLoaderProblem(installDirectory!) is null)
+        {
+            return false;
+        }
+
         return InstallDirectoryValidator.IsValidInstallDirectory(installDirectory)
                && !D2RLoaderService.IsInstalled(installDirectory);
     }

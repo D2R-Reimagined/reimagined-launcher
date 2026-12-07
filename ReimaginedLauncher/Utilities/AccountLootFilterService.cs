@@ -77,10 +77,11 @@ internal sealed class AccountLootFilterService(ReimaginedApiHttpClient api, Time
     internal static bool IsSupportedFilterPlugin(string? fileName)
         => fileName is not null
            && (fileName.Equals("pyre-lootfilter.dll", StringComparison.OrdinalIgnoreCase)
-               || fileName.Equals("d2rl-pyre-lootfilter.dll", StringComparison.OrdinalIgnoreCase));
+               || fileName.Equals("d2rl-pyre-lootfilter.dll", StringComparison.OrdinalIgnoreCase)
+               || fileName.Equals("pyre-lootfilter.rlplugin.dll", StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsFilterPluginAvailable(D2RLoaderInventory? inventory, LaunchExperience experience)
-        => inventory is { IsInstalled: true, AllowModExtensions: true }
+        => inventory is { HasAnyLoader: true, AllowModExtensions: true }
            && inventory.Plugins.Any(plugin => plugin.IsEnabled
                && IsSupportedFilterPlugin(plugin.FileName)
                && (plugin.Scope == D2RLoaderExtensionScope.Reimagined
@@ -90,7 +91,7 @@ internal sealed class AccountLootFilterService(ReimaginedApiHttpClient api, Time
     {
         try
         {
-            root = LocalPluginInstallService.ResolveRoot(profile);
+            root = LocalPluginInstallService.ResolvePreferredRoot(profile);
             return true;
         }
         catch (Exception ex) when (ex is DirectoryNotFoundException or InvalidOperationException)
@@ -110,26 +111,53 @@ internal sealed class AccountLootFilterService(ReimaginedApiHttpClient api, Time
     {
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var roots = new List<string>();
-        if (TryResolveRoot(profile, out var primary) && primary is not null)
+        var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(profile.InstallDirectory);
+        var hasReimaginedLoader = !string.IsNullOrWhiteSpace(normalized)
+                                  && File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
+
+        void AddRootsFor(InstallationProfile candidateProfile)
         {
-            roots.Add(primary);
+            if (TryResolveRoot(candidateProfile, out var preferred) && preferred is not null && !roots.Contains(preferred, pathComparer))
+            {
+                roots.Add(preferred);
+            }
+
+            foreach (var loaderFolder in new[] { "rl", "d2rloader" })
+            {
+                if (loaderFolder.Equals("rl", StringComparison.OrdinalIgnoreCase) && !hasReimaginedLoader)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var loaderRoot = LocalPluginInstallService.ResolveRoot(candidateProfile, loaderFolder);
+                    if (Directory.Exists(loaderRoot)
+                        && (!loaderFolder.Equals("rl", StringComparison.OrdinalIgnoreCase)
+                            || Directory.Exists(Path.Combine(loaderRoot, "plugins"))
+                            || Directory.Exists(Path.Combine(loaderRoot, "config")))
+                        && !roots.Contains(loaderRoot, pathComparer))
+                    {
+                        roots.Add(loaderRoot);
+                    }
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
+
+        AddRootsFor(profile);
 
         foreach (var experience in new[] { LaunchExperience.Online, LaunchExperience.Ladder })
         {
             if (experience == profile.LaunchExperience) continue;
-            var candidateProfile = new InstallationProfile
+            AddRootsFor(new InstallationProfile
             {
                 Type = profile.Type,
                 InstallDirectory = profile.InstallDirectory,
                 LaunchExperience = experience
-            };
-            if (TryResolveRoot(candidateProfile, out var secondary)
-                && secondary is not null
-                && !roots.Contains(secondary, pathComparer))
-            {
-                roots.Add(secondary);
-            }
+            });
         }
 
         return roots;

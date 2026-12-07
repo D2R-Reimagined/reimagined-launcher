@@ -156,5 +156,31 @@ public sealed class D2RLoaderExtensionToggleTests : IDisposable
         Assert.True(File.Exists(active)); Assert.False(File.Exists(parked));
     }
 
+    [Fact]
+    public void NativeRlPluginAndPatchToggleWithinRlDirectory()
+    {
+        foreach (var fileName in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            Write(fileName, "fixture");
+        File.WriteAllBytes(Path.Combine(game, "ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+        var plugin = Write("mods/Reimagined/rl/plugins/charm-inv.rlplugin.dll", "native binary");
+        var patch = Write("rl/patches/custom-patch.json", "{\"name\":\"Custom Patch\",\"patches\":[]}");
+
+        var parkedPlugin = ToggleAndReturn(Managed().Plugins.Single(entry => entry.FileName == "charm-inv.rlplugin.dll"), false);
+        Assert.False(File.Exists(plugin));
+        Assert.Equal(Path.Combine(game, "mods", "Reimagined", "rl", "launcher-disabled", "plugins", "charm-inv.rlplugin.dll"), parkedPlugin);
+
+        var parkedPatch = ToggleAndReturn(Managed().Patches.Single(entry => entry.FileName == "custom-patch.json"), false);
+        Assert.False(File.Exists(patch));
+        Assert.Equal(Path.Combine(game, "rl", "launcher-disabled", "patches", "custom-patch.json"), parkedPatch);
+
+        Toggle(Managed().Plugins.Single(entry => entry.FileName == "charm-inv.rlplugin.dll"), true);
+        Toggle(Managed().Patches.Single(entry => entry.FileName == "custom-patch.json"), true);
+        Assert.True(File.Exists(plugin));
+        Assert.True(File.Exists(patch));
+
+        string ToggleAndReturn(D2RLoaderExtensionInfo item, bool enabled)
+            => D2RLoaderExtensionToggleService.SetEnabled(profile, item, enabled, () => { });
+    }
+
     public void Dispose() => Directory.Delete(game, true);
 }

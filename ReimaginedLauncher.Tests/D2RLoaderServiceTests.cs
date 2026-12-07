@@ -450,6 +450,95 @@ public sealed class D2RLoaderServiceTests : IDisposable
         Assert.Single(result.UnapprovedMoved);
     }
 
+    [Fact]
+    public void DiscoverAndCanUseOnlineExperienceSupportReimaginedLoaderWithoutD2RLoader()
+    {
+        File.WriteAllBytes(CreatePath("D2R.exe"), [0x4D, 0x5A]);
+        foreach (var fileName in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            File.WriteAllBytes(CreatePath(fileName), [0x4D, 0x5A]);
+        File.WriteAllBytes(CreatePath("ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+        File.WriteAllBytes(CreatePath("mods", "Reimagined", "rl", "plugins", "charm-inv.rlplugin.dll"), [0]);
+
+        var profile = new InstallationProfile
+        {
+            InstallDirectory = _installDirectory,
+            LaunchExperience = LaunchExperience.Online
+        };
+
+        var inventory = D2RLoaderService.Discover(_installDirectory, LaunchExperience.Online);
+        Assert.False(inventory.IsInstalled);
+        Assert.True(inventory.HasReimaginedLoader);
+        Assert.True(inventory.HasAnyLoader);
+        Assert.Equal(Path.Combine(_installDirectory, "mods", "Reimagined", "rl"), inventory.PreferredModRoot);
+        Assert.True(inventory.UsesReimaginedSettings);
+        Assert.True(D2RLoaderService.CanUseOnlineExperience(profile, out var reason), reason);
+        Assert.True(GameLauncherService.ShouldUseReimaginedLoader(profile, HttpClients.Models.LadderLoaderType.D2RLoader));
+        Assert.False(D2RLoaderInstallerService.ShouldPromptForInstall(_installDirectory, LaunchExperience.Online));
+    }
+
+    [Fact]
+    public void InstallPathContainingRlSegmentAndSideBySideInstallsStayIsolatedCleanly()
+    {
+        var nestedDir = Path.Combine(_installDirectory, "rl", "GameInstall");
+        Directory.CreateDirectory(nestedDir);
+        File.WriteAllBytes(Path.Combine(nestedDir, "D2R.exe"), [0x4D, 0x5A]);
+        File.WriteAllBytes(Path.Combine(nestedDir, "D2RLoader.exe"), [0x4D, 0x5A]);
+
+        string PathInNested(params string[] parts)
+        {
+            var full = parts.Aggregate(nestedDir, Path.Combine);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            return full;
+        }
+
+        File.WriteAllBytes(PathInNested("d2rloader", "plugins", "legacy.dll"), [0]);
+        File.WriteAllText(PathInNested("rl", "config", "rl.toml"), "[d2rloader.extensions]\nallow_global = false\nallow_mod = false\n");
+        File.WriteAllText(PathInNested("d2rloader", "config", "d2rloader.toml"), "[d2rloader.extensions]\nallow_global = true\nallow_mod = true\n");
+        File.WriteAllText(PathInNested("mods", "Reimagined", "rl", "patches", "shared.json"), "{}");
+        File.WriteAllText(PathInNested("mods", "Reimagined", "d2rloader", "patches", "shared.json"), "{}");
+
+        var d2rLoaderOnly = D2RLoaderService.Discover(nestedDir, LaunchExperience.Online);
+        Assert.Equal(Path.Combine(nestedDir, "mods", "Reimagined", "d2rloader"), d2rLoaderOnly.PreferredModRoot);
+        Assert.True(d2rLoaderOnly.AllowGlobalExtensions);
+        Assert.True(d2rLoaderOnly.AllowModExtensions);
+        Assert.False(d2rLoaderOnly.UsesReimaginedSettings);
+        Assert.Single(d2rLoaderOnly.Patches);
+
+        foreach (var fileName in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            File.WriteAllBytes(PathInNested(fileName), [0x4D, 0x5A]);
+        File.WriteAllBytes(PathInNested("ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+
+        var sideBySideOnline = D2RLoaderService.Discover(nestedDir, LaunchExperience.Online);
+        Assert.Equal(Path.Combine(nestedDir, "mods", "Reimagined", "d2rloader"), sideBySideOnline.PreferredModRoot);
+        Assert.Equal(2, sideBySideOnline.Patches.Count);
+        Assert.All(sideBySideOnline.Patches, patch => Assert.False(patch.HasToggleConflict));
+
+        var onlineProfile = new InstallationProfile
+        {
+            InstallDirectory = nestedDir,
+            LaunchExperience = LaunchExperience.Online
+        };
+        Assert.False(GameLauncherService.ShouldUseReimaginedLoader(onlineProfile, HttpClients.Models.LadderLoaderType.D2RLoader));
+    }
+
+    [Fact]
+    public void D2RLoaderLadderDoesNotPassWhenOnlyReimaginedHostIsPresent()
+    {
+        File.WriteAllBytes(CreatePath("D2R.exe"), [0x4D, 0x5A]);
+        foreach (var fileName in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            File.WriteAllBytes(CreatePath(fileName), [0x4D, 0x5A]);
+        File.WriteAllBytes(CreatePath("ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+
+        var profile = new InstallationProfile
+        {
+            InstallDirectory = _installDirectory,
+            LaunchExperience = LaunchExperience.Ladder
+        };
+        Assert.False(GameLauncherService.ShouldUseReimaginedLoader(profile, HttpClients.Models.LadderLoaderType.D2RLoader));
+        Assert.False(GameLauncherService.CanUseD2RLoaderBinary(profile, out var reason));
+        Assert.Equal("D2RLoader.exe was not found beside D2R.exe.", reason);
+    }
+
     private static string ComputeSha256(string path)
     {
         return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));

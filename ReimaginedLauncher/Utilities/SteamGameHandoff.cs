@@ -325,8 +325,7 @@ internal sealed class SteamGameHandoff : IDisposable
         var directory = StateDirectory;
         var registration = ReadJson<SteamHandoffRegistration>(Path.Combine(directory, "registration.json"));
         var gameDirectory = profile.InstallDirectory!;
-        var useReimaginedLoader = profile.LaunchExperience == LaunchExperience.Ladder
-                                  && loaderType == LadderLoaderType.ReimaginedLoader;
+        var useReimaginedLoader = GameLauncherService.ShouldUseReimaginedLoader(profile, loaderType);
         var executable = Path.Combine(gameDirectory,
             useReimaginedLoader ? D2RLoaderInstallerService.ExecutableName(LadderLoaderType.ReimaginedLoader)
             : GameLauncherService.UsesD2RLoader(profile) ? "D2RLoader.exe" : "D2R.exe");

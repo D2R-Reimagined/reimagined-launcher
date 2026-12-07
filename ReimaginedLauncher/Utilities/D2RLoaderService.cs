@@ -114,7 +114,26 @@ public sealed class D2RLoaderInventory
     public required string LoaderPath { get; init; }
     public required string GlobalRoot { get; init; }
     public required string ModRoot { get; init; }
+    public LaunchExperience Experience { get; init; } = LaunchExperience.Online;
+    public bool HasReimaginedLoader { get; init; }
+    public string GlobalRlRoot { get; init; } = string.Empty;
+    public string ModRlRoot { get; init; } = string.Empty;
+    public bool UsesReimaginedSettings { get; init; }
     public bool IsInstalled { get; init; }
+    public bool HasAnyLoader => IsInstalled || HasReimaginedLoader;
+    private bool HasNativeRlExtensions => Extensions.Any(e =>
+        D2RLoaderService.IsPathUnderRoot(e.FilePath, GlobalRlRoot)
+        || D2RLoaderService.IsPathUnderRoot(e.FilePath, ModRlRoot));
+    public string PreferredGlobalRoot => HasReimaginedLoader
+                                         && (!IsInstalled || (Experience == LaunchExperience.Ladder && HasNativeRlExtensions))
+                                         && !string.IsNullOrWhiteSpace(GlobalRlRoot)
+        ? GlobalRlRoot
+        : GlobalRoot;
+    public string PreferredModRoot => HasReimaginedLoader
+                                      && (!IsInstalled || (Experience == LaunchExperience.Ladder && HasNativeRlExtensions))
+                                      && !string.IsNullOrWhiteSpace(ModRlRoot)
+        ? ModRlRoot
+        : ModRoot;
     public string? Version { get; init; }
     public bool AllowGlobalExtensions { get; init; } = true;
     public bool AllowModExtensions { get; init; } = true;
@@ -167,15 +186,28 @@ public static partial class D2RLoaderService
                || File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
     }
 
+    internal static bool IsPathUnderRoot(string? path, string? root)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root))
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(path).StartsWith(fullRoot, comparison);
+    }
+
     public static D2RLoaderInventory Discover(string? installDirectory, LaunchExperience experience = LaunchExperience.Online, bool includeManualDisabled = false)
     {
         var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory) ?? string.Empty;
-        var loaderPath = Path.Combine(normalized, LoaderExecutableName);
-        var globalRoot = Path.Combine(normalized, LoaderFolderName);
-        var globalRlRoot = Path.Combine(normalized, ReimaginedLoaderFolderName);
-        var modDirectory = Path.Combine(normalized, "mods", ModInstallationPaths.ModName(experience));
-        var modRoot = Path.Combine(modDirectory, LoaderFolderName);
-        var modRlRoot = Path.Combine(modDirectory, ReimaginedLoaderFolderName);
+        var loaderPath = string.IsNullOrWhiteSpace(normalized) ? string.Empty : Path.Combine(normalized, LoaderExecutableName);
+        var globalRoot = string.IsNullOrWhiteSpace(normalized) ? string.Empty : Path.Combine(normalized, LoaderFolderName);
+        var globalRlRoot = string.IsNullOrWhiteSpace(normalized) ? string.Empty : Path.Combine(normalized, ReimaginedLoaderFolderName);
+        var modDirectory = string.IsNullOrWhiteSpace(normalized) ? string.Empty : Path.Combine(normalized, "mods", ModInstallationPaths.ModName(experience));
+        var modRoot = string.IsNullOrWhiteSpace(modDirectory) ? string.Empty : Path.Combine(modDirectory, LoaderFolderName);
+        var modRlRoot = string.IsNullOrWhiteSpace(modDirectory) ? string.Empty : Path.Combine(modDirectory, ReimaginedLoaderFolderName);
         var installed = !string.IsNullOrWhiteSpace(normalized) && File.Exists(loaderPath);
         var hasReimaginedLoader = !string.IsNullOrWhiteSpace(normalized)
                                   && File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
@@ -184,17 +216,34 @@ public static partial class D2RLoaderService
         if (installed || hasReimaginedLoader)
         {
             AddExtensions(extensions, globalRoot, D2RLoaderExtensionScope.Global, includeManualDisabled: includeManualDisabled);
-            AddExtensions(extensions, globalRlRoot, D2RLoaderExtensionScope.Global, includeManualDisabled: includeManualDisabled);
             AddExtensions(extensions, modRoot, D2RLoaderExtensionScope.Reimagined, includeManualDisabled: includeManualDisabled);
-            AddExtensions(extensions, modRlRoot, D2RLoaderExtensionScope.Reimagined, includeManualDisabled: includeManualDisabled);
+            if (hasReimaginedLoader)
+            {
+                AddExtensions(extensions, globalRlRoot, D2RLoaderExtensionScope.Global, includeManualDisabled: includeManualDisabled);
+                AddExtensions(extensions, modRlRoot, D2RLoaderExtensionScope.Reimagined, includeManualDisabled: includeManualDisabled);
+            }
         }
 
-        foreach (var group in extensions.GroupBy(extension => (extension.Scope, extension.Kind, Name: extension.FileName.ToUpperInvariant())))
+        foreach (var group in extensions.GroupBy(extension => (
+                     extension.Scope,
+                     LoaderFolder: (IsPathUnderRoot(extension.FilePath, globalRlRoot) || IsPathUnderRoot(extension.FilePath, modRlRoot))
+                         ? ReimaginedLoaderFolderName
+                         : LoaderFolderName,
+                     extension.Kind,
+                     Name: extension.FileName.ToUpperInvariant())))
             if (group.Count() > 1) foreach (var extension in group) extension.HasToggleConflict = true;
 
-        var rlSettingsPath = Path.Combine(globalRlRoot, "config", "rl.toml");
-        var d2rLoaderSettingsPath = Path.Combine(globalRoot, "config", "d2rloader.toml");
-        var (allowGlobal, allowMod) = ReadExtensionSettings(File.Exists(rlSettingsPath) ? rlSettingsPath : d2rLoaderSettingsPath);
+        var rlSettingsPath = string.IsNullOrWhiteSpace(globalRlRoot) ? string.Empty : Path.Combine(globalRlRoot, "config", "rl.toml");
+        var d2rLoaderSettingsPath = string.IsNullOrWhiteSpace(globalRoot) ? string.Empty : Path.Combine(globalRoot, "config", "d2rloader.toml");
+        var hasRlSettingsFile = hasReimaginedLoader
+                                && !string.IsNullOrWhiteSpace(rlSettingsPath)
+                                && (!installed || experience == LaunchExperience.Ladder)
+                                && File.Exists(rlSettingsPath);
+        var usesRlSettings = hasRlSettingsFile || (hasReimaginedLoader && !installed);
+        var (allowGlobal, allowMod) = ReadExtensionSettings(
+            hasRlSettingsFile ? rlSettingsPath
+            : !string.IsNullOrWhiteSpace(d2rLoaderSettingsPath) ? d2rLoaderSettingsPath
+            : string.Empty);
 
         return new D2RLoaderInventory
         {
@@ -202,6 +251,11 @@ public static partial class D2RLoaderService
             LoaderPath = loaderPath,
             GlobalRoot = globalRoot,
             ModRoot = modRoot,
+            Experience = experience,
+            HasReimaginedLoader = hasReimaginedLoader,
+            GlobalRlRoot = globalRlRoot,
+            ModRlRoot = modRlRoot,
+            UsesReimaginedSettings = usesRlSettings,
             IsInstalled = installed,
             Version = installed ? ReadFileVersion(loaderPath) : null,
             AllowGlobalExtensions = allowGlobal,
@@ -230,8 +284,17 @@ public static partial class D2RLoaderService
 
         if (!IsInstalled(profile.InstallDirectory))
         {
-            reason = "D2RLoader.exe was not found beside D2R.exe.";
-            return false;
+            var reimaginedProblem = LocalD2rdsRigService.ReimaginedLoaderProblem(profile.InstallDirectory!);
+            if (reimaginedProblem is not null)
+            {
+                var hostPath = Path.Combine(
+                    InstallDirectoryValidator.NormalizeInstallDirectory(profile.InstallDirectory) ?? profile.InstallDirectory!,
+                    D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader));
+                reason = File.Exists(hostPath)
+                    ? reimaginedProblem
+                    : "D2RLoader.exe was not found beside D2R.exe.";
+                return false;
+            }
         }
 
         reason = null;

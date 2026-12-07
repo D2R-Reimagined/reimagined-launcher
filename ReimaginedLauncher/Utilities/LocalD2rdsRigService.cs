@@ -60,7 +60,12 @@ public static class LocalD2rdsRigService
     // Plugins that talk to the API but have no launcher config step: pointed at
     // this API for a rig session, then put back (see PointAtApiAsync).
     private static readonly string[] UnmanagedApiPlugins = ["supporter-mtx", "reimagined-online-count"];
-    private static readonly string[] RequiredPlugins = ["d2rl-d2rds.dll", "d2rl-server-saves.dll", "d2rl-lobby-bridge.dll"];
+    private static readonly (string Id, string LegacyFileName)[] RequiredPlugins =
+    [
+        ("d2rds", "d2rl-d2rds.dll"),
+        ("server-saves", "d2rl-server-saves.dll"),
+        ("lobby-bridge", "d2rl-lobby-bridge.dll")
+    ];
 
     public static bool IsStaff(ReimaginedUserResponse? user)
         => user?.Roles?.Any(role => StaffRoles.Contains(role, StringComparer.OrdinalIgnoreCase)) == true;
@@ -92,7 +97,7 @@ public static class LocalD2rdsRigService
         {
             if (string.IsNullOrWhiteSpace(installDirectory) || !File.Exists(Path.Combine(installDirectory, "D2R.exe")))
                 return "Select a D2R installation.";
-            return ReimaginedLoaderProblem(installDirectory) ?? PluginProblem(installDirectory);
+            return ReimaginedLoaderProblem(installDirectory) ?? PluginProblem(installDirectory, allowNativeRlPlugins: true);
         }
         return Problem(installDirectory);
     }
@@ -129,18 +134,39 @@ public static class LocalD2rdsRigService
     {
         if (string.IsNullOrWhiteSpace(installDirectory) || !File.Exists(Path.Combine(installDirectory, "D2RLoader.exe")))
             return "Select a D2R installation with D2RLoader installed.";
-        return PluginProblem(installDirectory);
+        return PluginProblem(installDirectory, allowNativeRlPlugins: false);
     }
 
     /// <summary>Why mods\Reimagined lacks the rig's plugins, or null.</summary>
-    private static string? PluginProblem(string installDirectory)
+    private static string? PluginProblem(string installDirectory, bool allowNativeRlPlugins)
     {
-        var plugins = Path.Combine(SourceRoot(installDirectory), "d2rloader", "plugins");
-        if (!Directory.Exists(plugins)) return "mods\\Reimagined is not installed; the rig runs your local Reimagined.";
-        var missing = RequiredPlugins.Where(name => !File.Exists(Path.Combine(plugins, name))).ToArray();
+        var source = SourceRoot(installDirectory);
+        var legacyPlugins = Path.Combine(source, "d2rloader", "plugins");
+        var nativePlugins = Path.Combine(source, "rl", "plugins");
+        if (!allowNativeRlPlugins)
+        {
+            if (!Directory.Exists(legacyPlugins))
+                return "mods\\Reimagined is not installed; the rig runs your local Reimagined.";
+            var legacyMissing = RequiredPlugins
+                .Where(plugin => !File.Exists(Path.Combine(legacyPlugins, plugin.LegacyFileName)))
+                .Select(plugin => plugin.LegacyFileName)
+                .ToArray();
+            return legacyMissing.Length == 0
+                ? null
+                : $"mods\\Reimagined\\d2rloader\\plugins is missing {string.Join(", ", legacyMissing)}"
+                  + (legacyMissing.Contains("d2rl-d2rds.dll") ? " (scripts\\setup-local-d2rds.ps1 in d2rl-plugins installs it)." : ".");
+        }
+
+        if (!Directory.Exists(legacyPlugins) && !Directory.Exists(nativePlugins))
+            return "mods\\Reimagined is not installed; the rig runs your local Reimagined.";
+        var missing = RequiredPlugins
+            .Where(plugin => !File.Exists(Path.Combine(legacyPlugins, plugin.LegacyFileName))
+                             && !File.Exists(Path.Combine(nativePlugins, $"{plugin.Id}.rlplugin.dll")))
+            .Select(plugin => plugin.LegacyFileName)
+            .ToArray();
         return missing.Length == 0
             ? null
-            : $"mods\\Reimagined\\d2rloader\\plugins is missing {string.Join(", ", missing)}"
+            : $"mods\\Reimagined\\rl\\plugins (or d2rloader\\plugins) is missing {string.Join(", ", missing)}"
               + (missing.Contains("d2rl-d2rds.dll") ? " (scripts\\setup-local-d2rds.ps1 in d2rl-plugins installs it)." : ".");
     }
 
@@ -229,15 +255,20 @@ public static class LocalD2rdsRigService
     {
         var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var value = D2RLoaderPluginPackage.Quote(D2RLoaderPluginPackage.NormalizeBaseUrl(apiBaseUrl));
+        var header = $"# Written by the Reimagined launcher for a local d2rds test.{Environment.NewLine}";
+        var ladderRoot = ModInstallationPaths.LadderModRoot(installDirectory);
         foreach (var id in UnmanagedApiPlugins)
         {
-            var path = Path.Combine(ModInstallationPaths.LadderModRoot(installDirectory), "d2rloader", "config", id + ".toml");
-            if (!File.Exists(Path.Combine(ModInstallationPaths.LadderModRoot(installDirectory), "d2rloader", "plugins", $"d2rl-{id}.dll"))) continue;
-            originals[path] = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-            var package = new D2RLoaderPluginPackage(id, $"d2rl-{id}.dll", $"# Written by the Reimagined launcher for a local d2rds test.{Environment.NewLine}",
-                modName: ModInstallationPaths.LadderModName);
-            await package.WriteAsync(installDirectory, new Dictionary<string, string> { ["api_base_url"] = value }, requireInstalled: true,
-                CancellationToken.None);
+            foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", $"d2rl-{id}.dll"), ("rl", $"{id}.rlplugin.dll") })
+            {
+                if (!File.Exists(Path.Combine(ladderRoot, loaderFolder, "plugins", fileName))) continue;
+                var path = Path.Combine(ladderRoot, loaderFolder, "config", id + ".toml");
+                var existing = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
+                originals[path] = existing;
+                var updated = D2RLoaderPluginPackage.UpsertScalar(existing ?? header, "api_base_url", value);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, updated, new UTF8Encoding(false));
+            }
         }
 
         return originals;
@@ -289,54 +320,67 @@ public static class LocalD2rdsRigService
     public static void WriteServerConfig(string installDirectory, string apiBaseUrl, bool battleNetJoins = false)
     {
         if (apiBaseUrl.IndexOfAny(['"', '\\', '\r', '\n']) >= 0) throw new ArgumentException("The API address cannot be written to d2rds.toml.");
-        var path = Path.Combine(ModInstallationPaths.LadderModRoot(installDirectory), "d2rloader", "config", "d2rds.toml");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        // Diagnostic switches a staff member set by hand survive the rewrite (off otherwise).
-        var previous = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
-        var logPackets = KeptSwitch(previous, "log_packets");
-        var captureJoinSaves = KeptSwitch(previous, "capture_join_saves");
-        var config = $"""
-            # Written by the Reimagined launcher for a staff local d2rds test.
-            # Only a launch with -d2rds becomes a server; every other launch of this
-            # folder leaves the plugin dormant.
+        var ladderModRoot = ModInstallationPaths.LadderModRoot(installDirectory);
 
-            enabled = false
-            dry_run = false
-            verbose = true
-            sentry = false
-            authoritative_saves = true
-            standing_games = false
-            cheat_operators = true
-            # Battle.net join tokens (Reimagined Loader client only: it turns off the
-            # D2RLoader environment handshake for every client of this server).
-            bnet_token_join = {(battleNetJoins ? "true" : "false")}
-            # Diagnostics, kept from the previous file when set to true by hand.
-            log_packets = {logPackets}
-            capture_join_saves = {captureJoinSaves}
+        void WriteConfigAt(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // Diagnostic switches a staff member set by hand survive the rewrite (off otherwise).
+            var previous = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+            var logPackets = KeptSwitch(previous, "log_packets");
+            var captureJoinSaves = KeptSwitch(previous, "capture_join_saves");
+            var config = $"""
+                # Written by the Reimagined launcher for a staff local d2rds test.
+                # Only a launch with -d2rds becomes a server; every other launch of this
+                # folder leaves the plugin dormant.
 
-            [server]
-            game_port = {ServerGamePort}
-            api_port = {ServerApiPort}
-            api_bind_address = "127.0.0.1"
+                enabled = false
+                dry_run = false
+                verbose = true
+                sentry = false
+                authoritative_saves = true
+                standing_games = false
+                cheat_operators = true
+                # Battle.net join tokens (Reimagined Loader client only: it turns off the
+                # D2RLoader environment handshake for every client of this server).
+                bnet_token_join = {(battleNetJoins ? "true" : "false")}
+                # Diagnostics, kept from the previous file when set to true by hand.
+                log_packets = {logPackets}
+                capture_join_saves = {captureJoinSaves}
 
-            [game]
-            game_version = 3
-            max_players = 8
-            level_diff = 255
-            startup_game_name = ""
-            startup_game_pass = ""
+                [server]
+                game_port = {ServerGamePort}
+                api_port = {ServerApiPort}
+                api_bind_address = "127.0.0.1"
 
-            [lobby]
-            report_telemetry = false
-            lobby_api_base_url = "{apiBaseUrl}"
-            # The key is in reimagined-secrets\server.toml, outside the mod folder.
-            lobby_server_key = ""
+                [game]
+                game_version = 3
+                max_players = 8
+                level_diff = 255
+                startup_game_name = ""
+                startup_game_pass = ""
 
-            [stash]
-            server_tabs = 4
+                [lobby]
+                report_telemetry = false
+                lobby_api_base_url = "{apiBaseUrl}"
+                # The key is in reimagined-secrets\server.toml, outside the mod folder.
+                lobby_server_key = ""
 
-            """;
-        File.WriteAllText(path, config.ReplaceLineEndings(Environment.NewLine), new UTF8Encoding(false));
+                [stash]
+                server_tabs = 4
+
+                """;
+            File.WriteAllText(path, config.ReplaceLineEndings(Environment.NewLine), new UTF8Encoding(false));
+        }
+
+        WriteConfigAt(Path.Combine(ladderModRoot, "d2rloader", "config", "d2rds.toml"));
+
+        var rlConfigPath = Path.Combine(ladderModRoot, "rl", "config", "d2rds.toml");
+        var rlPluginPath = Path.Combine(ladderModRoot, "rl", "plugins", "d2rds.rlplugin.dll");
+        if (File.Exists(rlPluginPath) || File.Exists(rlConfigPath))
+        {
+            WriteConfigAt(rlConfigPath);
+        }
     }
 
     /// <summary>"true" when <paramref name="toml"/> sets <paramref name="key"/> = true, else "false".</summary>
@@ -471,10 +515,28 @@ public static class LocalD2rdsRigService
     /// </summary>
     public static async Task<IReadOnlyDictionary<string, string?>> UseBattleNetLobbyAsync(string installDirectory)
     {
-        var path = Path.Combine(ModInstallationPaths.LadderModRoot(installDirectory), "d2rloader", "config", "lobby-bridge.toml");
-        var original = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-        await File.WriteAllTextAsync(path, WithLobbyMode(original, "battlenet"), new UTF8Encoding(false));
-        return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { [path] = original };
+        var ladderRoot = ModInstallationPaths.LadderModRoot(installDirectory);
+        var targets = new List<string>();
+        foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", LobbyBridgeConfigService.PluginFileName), ("rl", LobbyBridgeConfigService.NativePluginFileName) })
+        {
+            var pluginPath = Path.Combine(ladderRoot, loaderFolder, "plugins", fileName);
+            var configPath = Path.Combine(ladderRoot, loaderFolder, "config", LobbyBridgeConfigService.ConfigFileName);
+            if (File.Exists(pluginPath) || File.Exists(configPath))
+                targets.Add(configPath);
+        }
+
+        if (targets.Count == 0)
+            targets.Add(Path.Combine(ladderRoot, "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName));
+
+        var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in targets)
+        {
+            var original = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
+            originals[path] = original;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, WithLobbyMode(original, "battlenet"), new UTF8Encoding(false));
+        }
+        return originals;
     }
 
     /// <summary>The config text with its lobby_mode line set (replaced, or added at the end).</summary>

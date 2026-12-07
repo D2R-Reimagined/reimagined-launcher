@@ -19,16 +19,30 @@ internal static class D2RLoaderExtensionToggleService
         if (Path.GetFileName(extension.FileName) != extension.FileName || extension.FileName.Contains('\\'))
             throw new InvalidDataException("Invalid extension filename.");
         var modRoot = LocalPluginInstallService.ResolveRoot(profile);
-        var game = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(modRoot)))!;
-        var root = extension.Scope == D2RLoaderExtensionScope.Global ? Path.Combine(game, "d2rloader") : modRoot;
-        var rawRoot = extension.Scope == D2RLoaderExtensionScope.Global
-            ? Path.Combine(profile.InstallDirectory!, "d2rloader")
-            : Path.Combine(profile.InstallDirectory!, "mods", ModInstallationPaths.NormalModName, "d2rloader");
+        var modDir = Path.GetDirectoryName(modRoot)!;
+        var game = Path.GetDirectoryName(Path.GetDirectoryName(modDir))!;
         var activeRelative = folder + "/" + extension.FileName;
         var parkedRelative = "launcher-disabled/" + activeRelative;
         var sourceRelative = extension.IsEnabled ? activeRelative : parkedRelative;
-        var expectedSource = Path.GetFullPath(Path.Combine(rawRoot, sourceRelative.Replace('/', Path.DirectorySeparatorChar)));
-        if (!Path.GetFullPath(extension.FilePath).Equals(expectedSource, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var extensionFullPath = Path.GetFullPath(extension.FilePath);
+        string? root = null;
+        foreach (var loaderFolder in new[] { "d2rloader", "rl" })
+        {
+            var rawRoot = extension.Scope == D2RLoaderExtensionScope.Global
+                ? Path.Combine(profile.InstallDirectory!, loaderFolder)
+                : Path.Combine(profile.InstallDirectory!, "mods", ModInstallationPaths.NormalModName, loaderFolder);
+            var expectedSource = Path.GetFullPath(Path.Combine(rawRoot, sourceRelative.Replace('/', Path.DirectorySeparatorChar)));
+            if (extensionFullPath.Equals(expectedSource, comparison))
+            {
+                root = extension.Scope == D2RLoaderExtensionScope.Global
+                    ? Path.Combine(game, loaderFolder)
+                    : Path.Combine(modDir, loaderFolder);
+                break;
+            }
+        }
+
+        if (root is null)
             throw new InvalidDataException("The extension is outside the selected installation and scope.");
         var source = LocalPluginInstallService.SafePath(root, sourceRelative);
         var destination = LocalPluginInstallService.SafePath(root, enabled ? activeRelative : parkedRelative);
