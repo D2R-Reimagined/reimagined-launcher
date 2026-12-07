@@ -155,8 +155,12 @@ internal static class LadderToNormalCopyService
             })
             .ToArray();
 
-        var hasExistingNormalConfigs = Directory.Exists(normalConfigDir)
-                                       && Directory.EnumerateFiles(normalConfigDir, "*", SearchOption.AllDirectories).Any();
+        var hasExistingNormalConfigs = new[] { "d2rloader", "rl" }.Any(loaderFolder =>
+        {
+            var configDir = Path.Combine(normalModRoot, loaderFolder, "config");
+            return Directory.Exists(configDir)
+                   && Directory.EnumerateFiles(configDir, "*", SearchOption.AllDirectories).Any();
+        });
 
         return new LadderToNormalCopyPlan(
             normalized,
@@ -222,18 +226,22 @@ internal static class LadderToNormalCopyService
             var (enabledCount, disabledCount) = RouteExtensions(
                 discoveredExtensions,
                 enabledSet,
+                ladderModRoot,
                 stagedModRoot,
                 cancellationToken);
 
-            var existingConfigDir = Path.Combine(normalModRoot, "d2rloader", "config");
-            var stagedConfigDir = Path.Combine(stagedModRoot, "d2rloader", "config");
-            if (keepExistingConfigs && Directory.Exists(existingConfigDir))
+            foreach (var loaderFolder in new[] { "d2rloader", "rl" })
             {
-                RemoveSupersededStagedConfigs(existingConfigDir, stagedConfigDir, cancellationToken);
-                CopyDirectoryContents(existingConfigDir, stagedConfigDir, overwrite: true, cancellationToken);
-            }
+                var existingConfigDir = Path.Combine(normalModRoot, loaderFolder, "config");
+                var stagedConfigDir = Path.Combine(stagedModRoot, loaderFolder, "config");
+                if (keepExistingConfigs && Directory.Exists(existingConfigDir))
+                {
+                    RemoveSupersededStagedConfigs(existingConfigDir, stagedConfigDir, cancellationToken);
+                    CopyDirectoryContents(existingConfigDir, stagedConfigDir, overwrite: true, cancellationToken);
+                }
 
-            ScrubConfigSecrets(stagedConfigDir, cancellationToken);
+                ScrubConfigSecrets(stagedConfigDir, cancellationToken);
+            }
             StripLadderCharacterSelectWidgets(normalized, ladderModRoot, stagedModRoot);
             RemoveDisableDebugFiles(stagedModRoot, cancellationToken);
             RewriteModInfoFiles(stagedModRoot, targetSavePath);
@@ -258,9 +266,12 @@ internal static class LadderToNormalCopyService
             {
                 if (backupEntryDir is not null)
                 {
-                    ScrubConfigSecrets(
-                        Path.Combine(backupEntryDir, ModInstallationPaths.NormalModName, "d2rloader", "config"),
-                        CancellationToken.None);
+                    foreach (var loaderFolder in new[] { "d2rloader", "rl" })
+                    {
+                        ScrubConfigSecrets(
+                            Path.Combine(backupEntryDir, ModInstallationPaths.NormalModName, loaderFolder, "config"),
+                            CancellationToken.None);
+                    }
                 }
 
                 PruneOldBackups(backupRoot, RetainedBackupCount, stagingFolderName);
@@ -368,9 +379,11 @@ internal static class LadderToNormalCopyService
             LocalPluginInstallService.EnsureNoLinks(subdirectory);
 
             var dirName = Path.GetFileName(subdirectory);
-            if (depth == 0 && dirName.Equals("d2rloader", StringComparison.OrdinalIgnoreCase))
+            if (depth == 0 && (dirName.Equals("d2rloader", StringComparison.OrdinalIgnoreCase)
+                               || dirName.Equals("rl", StringComparison.OrdinalIgnoreCase)))
             {
-                CopyLoaderTree(subdirectory, Path.Combine(destinationDirectory, "d2rloader"), cancellationToken);
+                var loaderFolderName = dirName.Equals("rl", StringComparison.OrdinalIgnoreCase) ? "rl" : "d2rloader";
+                CopyLoaderTree(subdirectory, Path.Combine(destinationDirectory, loaderFolderName), cancellationToken);
                 continue;
             }
 
@@ -479,11 +492,13 @@ internal static class LadderToNormalCopyService
     private static (int EnabledCount, int DisabledCount) RouteExtensions(
         IReadOnlyList<D2RLoaderExtensionInfo> discoveredExtensions,
         HashSet<string> enabledKeys,
+        string ladderModRoot,
         string stagedModRoot,
         CancellationToken cancellationToken)
     {
         var enabledCount = 0;
         var disabledCount = 0;
+        var rlLoaderRoot = Path.Combine(ladderModRoot, "rl");
 
         foreach (var extension in discoveredExtensions)
         {
@@ -491,10 +506,11 @@ internal static class LadderToNormalCopyService
             LocalPluginInstallService.EnsureNoLinks(extension.FilePath);
 
             var kindFolder = extension.Kind == D2RLoaderExtensionKind.Plugin ? "plugins" : "patches";
+            var loaderFolder = D2RLoaderService.IsPathUnderRoot(extension.FilePath, rlLoaderRoot) ? "rl" : "d2rloader";
             var isEnabled = enabledKeys.Contains(ExtensionKey(extension.Kind, extension.FileName));
             var targetFolder = isEnabled
-                ? Path.Combine(stagedModRoot, "d2rloader", kindFolder)
-                : Path.Combine(stagedModRoot, "d2rloader", "launcher-disabled", kindFolder);
+                ? Path.Combine(stagedModRoot, loaderFolder, kindFolder)
+                : Path.Combine(stagedModRoot, loaderFolder, "launcher-disabled", kindFolder);
 
             Directory.CreateDirectory(targetFolder);
             CopyAndClearReadOnly(extension.FilePath, Path.Combine(targetFolder, extension.FileName), overwrite: true);

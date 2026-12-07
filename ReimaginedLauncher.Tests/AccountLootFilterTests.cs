@@ -471,6 +471,7 @@ public sealed class AccountLootFilterTests
     [InlineData("pyre-lootfilter.dll", true)]
     [InlineData("PYRE-LOOTFILTER.DLL", true)]
     [InlineData("d2rl-pyre-lootfilter.dll", true)]
+    [InlineData("pyre-lootfilter.rlplugin.dll", true)]
     [InlineData("other-plugin.dll", false)]
     public void SupportedFilterPluginsRequirePyreLootFilterForProfileSync(string fileName, bool expected)
         => Assert.Equal(expected, AccountLootFilterService.IsSupportedFilterPlugin(fileName));
@@ -514,5 +515,94 @@ public sealed class AccountLootFilterTests
             ]
         };
         Assert.Equal(expected, AccountLootFilterService.IsFilterPluginAvailable(inventory, experience));
+    }
+
+    [Fact]
+    public void FilterPluginAvailabilityAndSyncRootPreferRlForReimaginedLoader()
+    {
+        var rootDir = Path.Combine(Path.GetTempPath(), "launcher-filter-rl-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(rootDir, "mods", "Reimagined", "rl", "plugins"));
+            File.WriteAllBytes(Path.Combine(rootDir, "D2R.exe"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "ReimaginedHost.exe"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "mods", "Reimagined", "rl", "plugins", "pyre-lootfilter.rlplugin.dll"), [0x4D, 0x5A]);
+            var profile = new InstallationProfile { InstallDirectory = rootDir, LaunchExperience = LaunchExperience.Online };
+            Assert.True(AccountLootFilterService.TryResolveRoot(profile, out var resolvedRoot));
+            Assert.Equal(Path.Combine(rootDir, "mods", "Reimagined", "rl"), resolvedRoot);
+
+            var inventory = new D2RLoaderInventory
+            {
+                InstallDirectory = rootDir,
+                LoaderPath = Path.Combine(rootDir, "D2RLoader.exe"),
+                GlobalRoot = Path.Combine(rootDir, "d2rloader"),
+                ModRoot = Path.Combine(rootDir, "mods", "Reimagined", "d2rloader"),
+                HasReimaginedLoader = true,
+                GlobalRlRoot = Path.Combine(rootDir, "rl"),
+                ModRlRoot = Path.Combine(rootDir, "mods", "Reimagined", "rl"),
+                IsInstalled = false,
+                AllowGlobalExtensions = false,
+                AllowModExtensions = true,
+                Extensions =
+                [
+                    new D2RLoaderExtensionInfo
+                    {
+                        Name = "Pyre Lootfilter",
+                        FileName = "pyre-lootfilter.rlplugin.dll",
+                        FilePath = Path.Combine(rootDir, "mods", "Reimagined", "rl", "plugins", "pyre-lootfilter.rlplugin.dll"),
+                        Kind = D2RLoaderExtensionKind.Plugin,
+                        Scope = D2RLoaderExtensionScope.Reimagined,
+                        IsEnabled = true
+                    }
+                ]
+            };
+            Assert.True(AccountLootFilterService.IsFilterPluginAvailable(inventory, LaunchExperience.Online));
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
+        }
+    }
+
+    [Fact]
+    public void ProductionD2RLoaderInstallStaysStrictlyOnD2RLoaderEvenWhenEmptyRlFolderExists()
+    {
+        var rootDir = Path.Combine(Path.GetTempPath(), "launcher-prod-iso-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(rootDir, "rl"));
+            Directory.CreateDirectory(Path.Combine(rootDir, "mods", "Reimagined", "rl"));
+            Directory.CreateDirectory(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader", "plugins"));
+            File.WriteAllBytes(Path.Combine(rootDir, "D2R.exe"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "D2RLoader.exe"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader", "plugins", "d2rl-d2rds.dll"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader", "plugins", "d2rl-server-saves.dll"), [0x4D, 0x5A]);
+            File.WriteAllBytes(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader", "plugins", "d2rl-lobby-bridge.dll"), [0x4D, 0x5A]);
+
+            var profile = new InstallationProfile { InstallDirectory = rootDir, LaunchExperience = LaunchExperience.Online };
+            var inventory = D2RLoaderService.Discover(rootDir, LaunchExperience.Online);
+
+            Assert.True(inventory.IsInstalled);
+            Assert.False(inventory.HasReimaginedLoader);
+            Assert.Equal(Path.Combine(rootDir, "d2rloader"), inventory.PreferredGlobalRoot);
+            Assert.Equal(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader"), inventory.PreferredModRoot);
+            Assert.Equal(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader"), LocalPluginInstallService.ResolvePreferredRoot(profile));
+            Assert.True(AccountLootFilterService.TryResolveRoot(profile, out var filterRoot));
+            Assert.Equal(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader"), filterRoot);
+            Assert.Null(LocalD2rdsRigService.Problem(rootDir, LocalRigLoader.D2RLoader));
+
+            var syncRoots = AccountLootFilterService.ResolveInstalledSyncRoots(profile);
+            Assert.Equal([Path.Combine(rootDir, "mods", "Reimagined", "d2rloader")], syncRoots);
+
+            Directory.CreateDirectory(Path.Combine(rootDir, "mods", "Reimagined", "rl", "plugins"));
+            File.WriteAllBytes(Path.Combine(rootDir, "mods", "Reimagined", "rl", "plugins", "pyre-lootfilter.rlplugin.dll"), [0x4D, 0x5A]);
+            var reloadedInventory = D2RLoaderService.Discover(rootDir, LaunchExperience.Online);
+            Assert.False(AccountLootFilterService.IsFilterPluginAvailable(reloadedInventory, LaunchExperience.Online));
+            Assert.Equal(Path.Combine(rootDir, "mods", "Reimagined", "d2rloader"), LocalPluginInstallService.ResolvePreferredRoot(profile));
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
+        }
     }
 }

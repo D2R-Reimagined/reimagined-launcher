@@ -427,21 +427,35 @@ public partial class UpdateView : UserControl
             await Task.Run(() =>
             {
                 var modDir = Path.Combine(installDirectory, "mods", "Reimagined");
-                var loaderDir = Path.Combine(modDir, "d2rloader");
-                // Holds the user's D2RLoader configs/plugins across the reinstall; a leftover
+                // Holds the user's loader configs/plugins across the reinstall; a leftover
                 // copy from an interrupted install is restored on the next run.
-                var preservedLoaderDir = Path.Combine(installDirectory, "mods", "Reimagined.d2rloader");
-                if (Directory.Exists(loaderDir))
-                {
-                    if (Directory.Exists(preservedLoaderDir))
+                var preservedLoaderDirs = new[]
                     {
-                        Directory.Delete(preservedLoaderDir, recursive: true);
+                        ("d2rloader", "Reimagined.d2rloader"),
+                        ("rl", "Reimagined.rl")
                     }
-                    Directory.Move(loaderDir, preservedLoaderDir);
-                }
+                    .Select(entry => (
+                        Active: Path.Combine(modDir, entry.Item1),
+                        Preserved: Path.Combine(installDirectory, "mods", entry.Item2)))
+                    .ToArray();
 
+                var restoreErrors = new List<Exception>();
                 try
                 {
+                    foreach (var (active, preserved) in preservedLoaderDirs)
+                    {
+                        if (!Directory.Exists(active))
+                        {
+                            continue;
+                        }
+
+                        if (Directory.Exists(preserved))
+                        {
+                            Directory.Delete(preserved, recursive: true);
+                        }
+                        Directory.Move(active, preserved);
+                    }
+
                     if (Directory.Exists(modDir))
                     {
                         var backupDir = Path.Combine(installDirectory, "mods", "Reimagined.backup");
@@ -457,15 +471,37 @@ public partial class UpdateView : UserControl
                 }
                 finally
                 {
-                    if (Directory.Exists(preservedLoaderDir))
+                    foreach (var (active, preserved) in preservedLoaderDirs)
                     {
-                        if (Directory.Exists(loaderDir))
+                        if (!Directory.Exists(preserved))
                         {
-                            Directory.Delete(loaderDir, recursive: true);
+                            continue;
                         }
-                        Directory.CreateDirectory(modDir);
-                        Directory.Move(preservedLoaderDir, loaderDir);
+
+                        try
+                        {
+                            if (Directory.Exists(active))
+                            {
+                                Directory.Delete(active, recursive: true);
+                            }
+                            Directory.CreateDirectory(modDir);
+                            Directory.Move(preserved, active);
+                        }
+                        catch (Exception ex)
+                        {
+                            restoreErrors.Add(ex);
+                            LaunchDiagnostics.LogException($"Failed to restore preserved folder {active}", ex);
+                        }
                     }
+                }
+
+                if (restoreErrors.Count == 1)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(restoreErrors[0]).Throw();
+                }
+                if (restoreErrors.Count > 1)
+                {
+                    throw new AggregateException("Failed to restore preserved loader folders.", restoreErrors);
                 }
 
                 NormalModInstallationService.RecordNexusInstallation(installDirectory);

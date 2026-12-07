@@ -178,5 +178,32 @@ public sealed class LocalPluginInstallTests : IDisposable
         Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(Path.Combine(plan.Root, "plugins", "test.dll")));
         Assert.False(Directory.Exists(Path.Combine(directory, "d2rloader")));
     }
+    [Fact]
+    public void NativeRlPluginPackageInstallsIntoRlDirectoryAndBacksUpCleanly()
+    {
+        var packagePath = Zip(("charm-inv.rlplugin.dll", "native dll"), ("charm-inv.plugin.json", "{\"id\":\"charm-inv\"}"), ("config/charm-inv.toml", "enabled = true"));
+        var plan = LocalPluginInstallService.Preview(packagePath, profile);
+        Assert.Equal(LocalPluginInstallService.ResolveRoot(profile, "rl"), plan.Root);
+
+        var backup = LocalPluginInstallService.Install(plan, replaceConfigs: false, () => { });
+        Assert.True(File.Exists(Path.Combine(directory, "mods", "Reimagined", "rl", "plugins", "charm-inv.rlplugin.dll")));
+        Assert.True(File.Exists(Path.Combine(directory, "mods", "Reimagined", "rl", "plugins", "charm-inv.plugin.json")));
+        Assert.True(File.Exists(Path.Combine(directory, "mods", "Reimagined", "rl", "config", "charm-inv.toml")));
+        Assert.StartsWith(Path.Combine(directory, ".reimagined-launcher"), backup);
+    }
+    [Fact]
+    public void LegacyBareDllRoutesToD2RLoaderEvenWhenRlFolderExistsWithoutD2RLoader()
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "mods", "Reimagined", "rl", "plugins"));
+        var legacySource = Path.Combine(directory, "pyre-lootfilter.dll");
+        File.WriteAllBytes(legacySource, [0x4D, 0x5A]);
+        var legacyPlan = LocalPluginInstallService.Preview(legacySource, profile);
+        Assert.Equal(LocalPluginInstallService.ResolveRoot(profile, "d2rloader"), legacyPlan.Root);
+
+        var nativeSource = Path.Combine(directory, "pyre-lootfilter.rlplugin.dll");
+        File.WriteAllBytes(nativeSource, [0x4D, 0x5A]);
+        var nativePlan = LocalPluginInstallService.Preview(nativeSource, profile);
+        Assert.Equal(LocalPluginInstallService.ResolveRoot(profile, "rl"), nativePlan.Root);
+    }
     public void Dispose() => Directory.Delete(directory, true);
 }

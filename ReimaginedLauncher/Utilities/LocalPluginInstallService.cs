@@ -21,49 +21,69 @@ internal static class LocalPluginInstallService
     internal static readonly SemaphoreSlim InstallGate = new(1, 1);
     private const long MaximumPackageBytes = 256L * 1024 * 1024;
 
-    internal static string ResolveRoot(InstallationProfile profile)
+    internal static string ResolveRoot(InstallationProfile profile, string loaderFolder = "d2rloader")
     {
+        if (!loaderFolder.Equals("d2rloader", StringComparison.OrdinalIgnoreCase)
+            && !loaderFolder.Equals("rl", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Invalid loader folder.", nameof(loaderFolder));
         if (profile.Type == InstallationType.D2RMM || string.IsNullOrWhiteSpace(profile.InstallDirectory)
             || !File.Exists(Path.Combine(profile.InstallDirectory, "D2R.exe")))
             throw new InvalidOperationException("Select a valid Diablo II: Resurrected installation first.");
-        var root = Path.GetFullPath(Path.Combine(CanonicalDirectoryPath(profile.InstallDirectory), "mods", ModInstallationPaths.ModName(profile.LaunchExperience), "d2rloader"));
+        var root = Path.GetFullPath(Path.Combine(CanonicalDirectoryPath(profile.InstallDirectory), "mods", ModInstallationPaths.ModName(profile.LaunchExperience), loaderFolder));
         if (!Directory.Exists(Path.GetDirectoryName(root)))
             throw new DirectoryNotFoundException("Install the selected mod before installing a plugin or filter.");
         EnsureNoLinks(root);
         return root;
     }
 
+    internal static string ResolvePreferredRoot(InstallationProfile profile)
+    {
+        var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(profile.InstallDirectory);
+        var d2rLoaderInstalled = D2RLoaderService.IsInstalled(profile.InstallDirectory);
+        var hasReimaginedLoader = !string.IsNullOrWhiteSpace(normalized)
+                                  && File.Exists(Path.Combine(normalized, D2RLoaderInstallerService.ExecutableName(HttpClients.Models.LadderLoaderType.ReimaginedLoader)));
+        if (!hasReimaginedLoader)
+        {
+            return ResolveRoot(profile, "d2rloader");
+        }
+
+        if (!d2rLoaderInstalled)
+        {
+            return ResolveRoot(profile, "rl");
+        }
+
+        if (profile.LaunchExperience == LaunchExperience.Ladder)
+        {
+            var rlRoot = ResolveRoot(profile, "rl");
+            var rlPluginsDir = Path.Combine(rlRoot, "plugins");
+            if (Directory.Exists(rlPluginsDir) && Directory.EnumerateFiles(rlPluginsDir, "*.rlplugin.dll").Any())
+            {
+                return rlRoot;
+            }
+        }
+
+        return ResolveRoot(profile, "d2rloader");
+    }
+
+    private static bool IsReimaginedPluginFileName(string pathOrName)
+    {
+        var name = Path.GetFileName(pathOrName);
+        return name.EndsWith(".rlplugin.dll", StringComparison.OrdinalIgnoreCase)
+               || name.EndsWith(".rlplugin.mpq", StringComparison.OrdinalIgnoreCase)
+               || name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static LocalPluginPlan Preview(string file, InstallationProfile profile)
     {
         RefuseLadder(profile.LaunchExperience);
-        var root = ResolveRoot(profile);
-        var modMpq = ModMpqName(root);
-        var files = new List<LocalInstallFile>();
-        var skipped = new List<string>();
-        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long total = 0;
-        void Add(string name, byte[] bytes, string? pluginStem)
-        {
-            var path = MapPath(name, modMpq, pluginStem);
-            if (path is null) { skipped.Add(name); return; }
-            if (path.StartsWith("plugins/", StringComparison.Ordinal) && path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            {
-                var parkedFolder = SafePath(root, "launcher-disabled/plugins");
-                var parked = Directory.Exists(parkedFolder) ? Directory.GetFiles(parkedFolder).Where(file =>
-                    Path.GetFileName(file).Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)).ToArray() : [];
-                if (parked.Length > 1 || parked.Length == 1 && File.Exists(SafePath(root, path)))
-                    throw new IOException("Active and disabled plugin copies conflict. Resolve them before reinstalling: " + name);
-                if (parked.Length == 1) path = "launcher-disabled/plugins/" + Path.GetFileName(parked[0]);
-            }
-            if (!destinations.Add(path)) throw new InvalidDataException($"Multiple package files target {path}.");
-            var target = SafePath(root, path);
-            if (Directory.Exists(target)) throw new InvalidDataException($"A folder occupies {path}.");
-            files.Add(new LocalInstallFile(path, bytes, File.Exists(target) ? Hash(target) : null));
-        }
+        var isRlPackage = false;
+        var rawEntries = new List<(string Name, byte[] Bytes, string? PluginStem)>();
         if (Path.GetExtension(file).Equals(".dll", StringComparison.OrdinalIgnoreCase))
         {
             if (new FileInfo(file).Length > MaximumPackageBytes) throw new InvalidDataException("The plugin is too large.");
-            Add(Path.GetFileName(file), File.ReadAllBytes(file), Path.GetFileNameWithoutExtension(file));
+            var fileName = Path.GetFileName(file);
+            isRlPackage = IsReimaginedPluginFileName(fileName);
+            rawEntries.Add((fileName, File.ReadAllBytes(file), Path.GetFileNameWithoutExtension(file)));
         }
         else if (Path.GetExtension(file).Equals(".zip", StringComparison.OrdinalIgnoreCase))
         {
@@ -73,6 +93,7 @@ internal static class LocalPluginInstallService
                 .Where(entry => !string.IsNullOrEmpty(entry.Name) && Path.GetExtension(entry.Name).Equals(".dll", StringComparison.OrdinalIgnoreCase))
                 .Select(entry => Path.GetFileNameWithoutExtension(entry.Name))
                 .FirstOrDefault(stem => !string.IsNullOrWhiteSpace(stem));
+            long total = 0;
             foreach (var entry in archive.Entries)
             {
                 ValidateRelative(entry.FullName.TrimEnd('/', '\\'));
@@ -80,6 +101,12 @@ internal static class LocalPluginInstallService
                     || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("Links are not allowed in plugin packages.");
                 if (string.IsNullOrEmpty(entry.Name)) continue;
+                var normalizedEntry = entry.FullName.Replace('\\', '/');
+                if (IsReimaginedPluginFileName(normalizedEntry)
+                    || normalizedEntry.Split('/').Any(part => part.Equals("rl", StringComparison.OrdinalIgnoreCase)))
+                {
+                    isRlPackage = true;
+                }
                 total = checked(total + entry.Length);
                 if (total > MaximumPackageBytes) throw new InvalidDataException("The expanded package is too large.");
                 using var input = entry.Open();
@@ -90,10 +117,40 @@ internal static class LocalPluginInstallService
                     if (output.Length + count > entry.Length) throw new InvalidDataException("Invalid archive entry size.");
                     output.Write(buffer, 0, count);
                 }
-                Add(entry.FullName, output.ToArray(), primaryDllStem);
+                rawEntries.Add((entry.FullName, output.ToArray(), primaryDllStem));
             }
         }
         else throw new InvalidDataException("Choose a DLL or ZIP file.");
+
+        var root = ResolveRoot(profile, isRlPackage ? "rl" : "d2rloader");
+        var modMpq = ModMpqName(root);
+        var files = new List<LocalInstallFile>();
+        var skipped = new List<string>();
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string name, byte[] bytes, string? pluginStem)
+        {
+            var path = MapPath(name, modMpq, pluginStem);
+            if (path is null) { skipped.Add(name); return; }
+            if (path.StartsWith("plugins/", StringComparison.Ordinal) && path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                var parkedFolder = SafePath(root, "launcher-disabled/plugins");
+                var parked = Directory.Exists(parkedFolder) ? Directory.GetFiles(parkedFolder).Where(existing =>
+                    Path.GetFileName(existing).Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)).ToArray() : [];
+                if (parked.Length > 1 || parked.Length == 1 && File.Exists(SafePath(root, path)))
+                    throw new IOException("Active and disabled plugin copies conflict. Resolve them before reinstalling: " + name);
+                if (parked.Length == 1) path = "launcher-disabled/plugins/" + Path.GetFileName(parked[0]);
+            }
+            if (!destinations.Add(path)) throw new InvalidDataException($"Multiple package files target {path}.");
+            var target = SafePath(root, path);
+            if (Directory.Exists(target)) throw new InvalidDataException($"A folder occupies {path}.");
+            files.Add(new LocalInstallFile(path, bytes, File.Exists(target) ? Hash(target) : null));
+        }
+
+        foreach (var (name, bytes, pluginStem) in rawEntries)
+        {
+            Add(name, bytes, pluginStem);
+        }
+
         if (!files.Any(item => item.RelativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The package contains no plugin DLLs.");
         if (files.Any(item => item.RelativePath.StartsWith("plugin-assets/", StringComparison.Ordinal)))
@@ -111,7 +168,7 @@ internal static class LocalPluginInstallService
         ValidateRelative(name);
         var parts = name.Split('/');
         var ext = Path.GetExtension(name).ToLowerInvariant();
-        if (ext is ".dll" or ".mpq") return "plugins/" + parts[^1];
+        if (ext is ".dll" or ".mpq" || name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) return "plugins/" + parts[^1];
         var configIndex = Array.FindIndex(parts, part => part.Equals("config", StringComparison.OrdinalIgnoreCase));
         if (configIndex >= 0 && configIndex < parts.Length - 1)
             return "config/" + string.Join('/', parts.Skip(configIndex + 1));
@@ -155,35 +212,42 @@ internal static class LocalPluginInstallService
         var modDir = Path.GetDirectoryName(Path.GetFullPath(modRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(modDir)) return [];
 
-        var loaderRoot = Path.Combine(modDir, "d2rloader");
-        var assetsRoot = Path.Combine(loaderRoot, "plugin-assets");
-        var pluginsDir = Path.Combine(loaderRoot, "plugins");
-        if (!Directory.Exists(assetsRoot) || !Directory.Exists(pluginsDir)) return [];
-
-        var enabledStems = new HashSet<string>(
-            Directory.EnumerateFiles(pluginsDir, "*.dll")
-                .Select(path => Path.GetFileNameWithoutExtension(path))
-                .Where(stem => !string.IsNullOrWhiteSpace(stem))!,
-            StringComparer.OrdinalIgnoreCase);
-        if (enabledStems.Count == 0) return [];
-
         var assets = new List<D2RLoaderModDataAsset>();
-        foreach (var pluginDir in Directory.GetDirectories(assetsRoot).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        foreach (var loaderFolder in new[] { "d2rloader", "rl" })
         {
-            var stem = Path.GetFileName(pluginDir);
-            if (string.IsNullOrWhiteSpace(stem) || !enabledStems.Contains(stem)) continue;
+            var loaderRoot = Path.Combine(modDir, loaderFolder);
+            var assetsRoot = Path.Combine(loaderRoot, "plugin-assets");
+            var pluginsDir = Path.Combine(loaderRoot, "plugins");
+            if (!Directory.Exists(assetsRoot) || !Directory.Exists(pluginsDir)) continue;
 
-            var dataDir = Path.Combine(pluginDir, "data");
-            if (!Directory.Exists(dataDir)) continue;
-
-            foreach (var file in Directory.GetFiles(dataDir, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            var enabledStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in Directory.EnumerateFiles(pluginsDir, "*.dll"))
             {
-                var rel = Path.GetRelativePath(dataDir, file).Replace('\\', '/');
-                assets.Add(new D2RLoaderModDataAsset(
-                    "d2rloader:" + stem.ToLowerInvariant(),
-                    stem + ".dll",
-                    file,
-                    "data/" + rel));
+                var stem = Path.GetFileNameWithoutExtension(path);
+                if (string.IsNullOrWhiteSpace(stem)) continue;
+                enabledStems.Add(stem);
+                if (stem.EndsWith(".rlplugin", StringComparison.OrdinalIgnoreCase))
+                    enabledStems.Add(stem[..^".rlplugin".Length]);
+            }
+            if (enabledStems.Count == 0) continue;
+
+            foreach (var pluginDir in Directory.GetDirectories(assetsRoot).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                var stem = Path.GetFileName(pluginDir);
+                if (string.IsNullOrWhiteSpace(stem) || !enabledStems.Contains(stem)) continue;
+
+                var dataDir = Path.Combine(pluginDir, "data");
+                if (!Directory.Exists(dataDir)) continue;
+
+                foreach (var file in Directory.GetFiles(dataDir, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+                {
+                    var rel = Path.GetRelativePath(dataDir, file).Replace('\\', '/');
+                    assets.Add(new D2RLoaderModDataAsset(
+                        loaderFolder + ":" + stem.ToLowerInvariant(),
+                        stem + ".dll",
+                        file,
+                        "data/" + rel));
+                }
             }
         }
 
@@ -293,9 +357,11 @@ internal static class LocalPluginInstallService
     {
         var mod = Path.GetDirectoryName(root)!;
         var mods = Path.GetDirectoryName(mod)!;
-        if (!Path.GetFileName(root).Equals("d2rloader", StringComparison.OrdinalIgnoreCase)
+        var folderName = Path.GetFileName(root);
+        if ((!folderName.Equals("d2rloader", StringComparison.OrdinalIgnoreCase)
+             && !folderName.Equals("rl", StringComparison.OrdinalIgnoreCase))
             || !Path.GetFileName(mods).Equals("mods", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The target is not a mod-scoped D2RLoader folder.");
+            throw new InvalidOperationException("The target is not a mod-scoped loader folder.");
         var game = Path.GetDirectoryName(mods)!;
         return SafePath(game, ".reimagined-launcher/" + category.TrimStart('.') + "/" + Path.GetFileName(mod));
     }

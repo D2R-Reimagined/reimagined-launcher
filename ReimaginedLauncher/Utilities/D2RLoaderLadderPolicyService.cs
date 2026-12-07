@@ -200,7 +200,12 @@ public static partial class D2RLoaderService
         }
 
         return extensions
-            .GroupBy(extension => (extension.Kind, Name: extension.FileName.ToUpperInvariant()))
+            .GroupBy(extension => (
+                extension.Kind,
+                LoaderFolder: IsPathUnderRoot(extension.FilePath, Path.Combine(ladderModRoot, ReimaginedLoaderFolderName))
+                    ? ReimaginedLoaderFolderName
+                    : LoaderFolderName,
+                Name: extension.FileName.ToUpperInvariant()))
             .Select(group => group.FirstOrDefault(item => !item.IsLadderDisabled) ?? group.First())
             .OrderBy(extension => extension.Kind)
             .ThenBy(extension => extension.Name, StringComparer.OrdinalIgnoreCase)

@@ -15,6 +15,7 @@ namespace ReimaginedLauncher.Utilities;
 public static class LobbyBridgeConfigService
 {
     public const string PluginFileName = "d2rl-lobby-bridge.dll";
+    public const string NativePluginFileName = "lobby-bridge.rlplugin.dll";
     public const string ConfigFileName = "lobby-bridge.toml";
 
     public static async Task ConfigureForLadderAsync(
@@ -24,20 +25,26 @@ public static class LobbyBridgeConfigService
     {
         if (string.IsNullOrWhiteSpace(installDirectory)) return;
         var modRoot = ModInstallationPaths.LadderModRoot(installDirectory);
-        var pluginPath = Path.Combine(modRoot, "d2rloader", "plugins", PluginFileName);
-        var configPath = Path.Combine(modRoot, "d2rloader", "config", ConfigFileName);
-        if (!File.Exists(pluginPath) && !File.Exists(configPath)) return;
-
         var mode = loaderType == LadderLoaderType.ReimaginedLoader ? "battlenet" : "d2rloader";
-        var original = File.Exists(configPath)
-            ? await File.ReadAllTextAsync(configPath, cancellationToken)
-            : null;
-        var updated = LocalD2rdsRigService.WithLobbyMode(original, mode);
-        if (!string.Equals(original, updated, StringComparison.Ordinal))
+        var updatedAny = false;
+        foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", PluginFileName), ("rl", NativePluginFileName) })
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
-            await File.WriteAllTextAsync(configPath, updated, new UTF8Encoding(false), cancellationToken);
+            var pluginPath = Path.Combine(modRoot, loaderFolder, "plugins", fileName);
+            var configPath = Path.Combine(modRoot, loaderFolder, "config", ConfigFileName);
+            if (!File.Exists(pluginPath) && !File.Exists(configPath)) continue;
+
+            var original = File.Exists(configPath)
+                ? await File.ReadAllTextAsync(configPath, cancellationToken)
+                : null;
+            var updated = LocalD2rdsRigService.WithLobbyMode(original, mode);
+            if (!string.Equals(original, updated, StringComparison.Ordinal))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
+                await File.WriteAllTextAsync(configPath, updated, new UTF8Encoding(false), cancellationToken);
+            }
+            updatedAny = true;
         }
-        LaunchDiagnostics.Log($"lobby-bridge configured for {loaderType} (lobby_mode = \"{mode}\").");
+        if (updatedAny)
+            LaunchDiagnostics.Log($"lobby-bridge configured for {loaderType} (lobby_mode = \"{mode}\").");
     }
 }

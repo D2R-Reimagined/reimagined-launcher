@@ -273,6 +273,9 @@ public sealed class D2RLoaderConfigTests : IDisposable
     [Fact]
     public void ReimaginedLoaderConfigsNormalizeRlPluginSuffixAndEnforceLadderLocks()
     {
+        foreach (var fileName in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            Write(fileName);
+        File.WriteAllBytes(Path.Combine(game, "ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
         Write("mods/Reimagined/rl/plugins/charm-inv.rlplugin.dll");
         var onlineCharmConfig = Write("mods/Reimagined/rl/config/charm-inv.toml", "enabled = true");
         var onlineCharmEntry = Entry();

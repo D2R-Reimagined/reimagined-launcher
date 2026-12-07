@@ -298,6 +298,71 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         Assert.Contains("[d2rloader.developer.logs]", D2RLoaderService.UpdateExtensionDetailLogs(string.Empty));
     }
 
+    [Fact]
+    public void Reimagined_loader_accepts_native_rl_server_saves_and_lobby_bridge_plugins()
+    {
+        File.WriteAllBytes(Path.Combine(_install, "D2R.exe"), [0x4D, 0x5A]);
+        foreach (var name in LocalD2rdsRigService.ReimaginedLoaderFiles)
+            File.WriteAllBytes(Path.Combine(_install, name), [0x4D, 0x5A]);
+        File.WriteAllBytes(Path.Combine(_install, "ReimaginedHost.rlpk"), new byte[LocalD2rdsRigService.PackedHostMinimumBytes]);
+        Write("mods/Reimagined/d2rloader/plugins/d2rl-d2rds.dll", "x");
+        Write("mods/Reimagined/rl/plugins/server-saves.rlplugin.dll", "x");
+        Write("mods/Reimagined/rl/plugins/lobby-bridge.rlplugin.dll", "x");
+
+        Assert.Null(LocalD2rdsRigService.Problem(_install, LocalRigLoader.ReimaginedLoader));
+    }
+
+    [Fact]
+    public async Task Unmanaged_native_rl_api_plugins_point_at_the_api_and_restore()
+    {
+        Write("mods/ReimaginedLadder/rl/plugins/supporter-mtx.rlplugin.dll", "x");
+        var mtx = Write("mods/ReimaginedLadder/rl/config/supporter-mtx.toml", "api_base_url = \"https://api.d2r-reimagined.com\"\nenabled = true\n");
+        Write("mods/ReimaginedLadder/rl/plugins/reimagined-online-count.rlplugin.dll", "x");
+        var count = Ladder("rl/config/reimagined-online-count.toml");
+
+        var originals = await LocalD2rdsRigService.PointAtApiAsync(_install, "http://localhost:5000/");
+
+        Assert.Contains("api_base_url = \"http://localhost:5000\"", File.ReadAllText(mtx));
+        Assert.Contains("enabled = true", File.ReadAllText(mtx));
+        Assert.Contains("api_base_url = \"http://localhost:5000\"", File.ReadAllText(count));
+        LocalD2rdsRigService.RestoreConfigs(originals);
+        Assert.Equal("api_base_url = \"https://api.d2r-reimagined.com\"\nenabled = true\n", File.ReadAllText(mtx));
+        Assert.False(File.Exists(count));
+    }
+
+    [Fact]
+    public async Task Battle_net_lobby_mode_updates_and_restores_native_rl_config()
+    {
+        var nativeConfig = Write("mods/ReimaginedLadder/rl/config/lobby-bridge.toml",
+            "redirect = true\nlobby_mode = \"d2rloader\"\n");
+        Write("mods/ReimaginedLadder/rl/plugins/lobby-bridge.rlplugin.dll", "x");
+        var legacyConfig = Write("mods/ReimaginedLadder/d2rloader/config/lobby-bridge.toml",
+            "lobby_mode = \"d2rloader\"\n");
+
+        var originals = await LocalD2rdsRigService.UseBattleNetLobbyAsync(_install);
+
+        Assert.Contains("lobby_mode = \"battlenet\"", await File.ReadAllTextAsync(nativeConfig));
+        Assert.Contains("lobby_mode = \"battlenet\"", await File.ReadAllTextAsync(legacyConfig));
+        LocalD2rdsRigService.RestoreConfigs(originals);
+        Assert.Equal("redirect = true\nlobby_mode = \"d2rloader\"\n", await File.ReadAllTextAsync(nativeConfig));
+        Assert.Equal("lobby_mode = \"d2rloader\"\n", await File.ReadAllTextAsync(legacyConfig));
+    }
+
+    [Fact]
+    public void WriteServerConfig_writes_rl_config_when_native_d2rds_plugin_exists()
+    {
+        Write("mods/ReimaginedLadder/rl/plugins/d2rds.rlplugin.dll", "x");
+        var existingRl = Write("mods/ReimaginedLadder/rl/config/d2rds.toml", "log_packets = true\n");
+
+        LocalD2rdsRigService.WriteServerConfig(_install, "http://127.0.0.1:5000", battleNetJoins: true);
+
+        var legacyToml = File.ReadAllText(Ladder("d2rloader/config/d2rds.toml"));
+        var rlToml = File.ReadAllText(existingRl);
+        Assert.Contains("bnet_token_join = true", legacyToml);
+        Assert.Contains("bnet_token_join = true", rlToml);
+        Assert.Contains("log_packets = true", rlToml);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_install)) Directory.Delete(_install, recursive: true);
