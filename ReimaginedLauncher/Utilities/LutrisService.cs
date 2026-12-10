@@ -296,14 +296,24 @@ public static class LutrisService
             foreach (var element in document.RootElement.EnumerateArray())
             {
                 if (element.ValueKind != JsonValueKind.Object
-                    || !element.TryGetProperty("id", out var id)
-                    || id.ValueKind != JsonValueKind.Number)
+                    || !element.TryGetProperty("id", out var id))
                 {
                     continue;
                 }
 
+                int gameId;
+                switch (id.ValueKind)
+                {
+                    case JsonValueKind.Number when id.TryGetInt32(out gameId):
+                        break;
+                    case JsonValueKind.String when int.TryParse(id.GetString(), out gameId):
+                        break;
+                    default:
+                        continue;
+                }
+
                 games.Add(new LutrisGame(
-                    id.GetInt32(),
+                    gameId,
                     ReadString(element, "slug"),
                     ReadString(element, "name"),
                     ReadString(element, "runner"),
