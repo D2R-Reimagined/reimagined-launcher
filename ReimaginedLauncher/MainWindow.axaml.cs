@@ -1649,6 +1649,11 @@ public partial class MainWindow : Window
 
     private async void OnLauncherVersionClicked(object? sender, Avalonia.Input.PointerPressedEventArgs e)
     {
+        await CheckForLauncherUpdatesManuallyAsync();
+    }
+
+    public async Task CheckForLauncherUpdatesManuallyAsync()
+    {
         if (LauncherUpdateService.AreUpdatesDisabled)
         {
             Notifications.SendNotification(

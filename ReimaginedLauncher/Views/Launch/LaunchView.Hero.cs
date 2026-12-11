@@ -122,19 +122,29 @@ public partial class LaunchView
         ApplyHeroPluginFilter();
     }
 
-    private void ApplyHeroPluginFilter()
+    private void UpdateHeroPolicySummary()
     {
-        if (HeroPluginSearch is null || HeroPluginCount is null) return;
-        var isCheckingLadder = _isRefreshingLadders || _isRefreshingLadderPolicy;
+        if (HeroPolicySummary is null) return;
+        var isCheckingLadder = (_isRefreshingLadders || _isRefreshingLadderPolicy) && _activeLadderBlockerNotice is null;
         var verified = !isCheckingLadder && _ladderBundleReadiness?.IsReady == true && _ladderPolicyVerified;
+        var blocked = !isCheckingLadder && !_isRunningLadderAction && _activeLadderBlockerNotice is not null;
         HeroPolicySummary.Text = _isRunningLadderAction ? LadderBundleStatusText.Text
             : isCheckingLadder ? "Checking Ladder…"
             : verified ? "✓ Package and plugins verified"
+            : blocked ? _activeLadderBlockerNotice!.PolicySummary
             : _ladderBundleReadiness?.IsReady == true ? LadderExtensionPolicyStatusText.Text
             : LadderBundleStatusText.Text;
         HeroPolicySummary.Foreground = verified && !_isRunningLadderAction
             ? Avalonia.Media.Brushes.LightGreen
-            : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#F7F1E3"));
+            : blocked
+                ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#F07178"))
+                : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#F7F1E3"));
+    }
+
+    private void ApplyHeroPluginFilter()
+    {
+        if (HeroPluginSearch is null || HeroPluginCount is null) return;
+        UpdateHeroPolicySummary();
         LootFilterStatusText.IsVisible = !string.IsNullOrWhiteSpace(LootFilterStatusText.Text);
         if (!PluginsExpander.IsExpanded) return;
         var query = HeroPluginSearch.Text?.Trim() ?? string.Empty;

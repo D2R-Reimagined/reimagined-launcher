@@ -43,6 +43,8 @@ public partial class LaunchView : UserControl
     private IReadOnlyList<LadderResponse> _activeLadders = [];
     private IReadOnlyList<LadderExtensionChoice> _ladderExtensionChoices = [];
     private LadderBundleReadiness? _ladderBundleReadiness;
+    private LadderBlockerNotice? _activeLadderBlockerNotice;
+    private (string Title, string Subtitle)? _blockedButtonContentKey;
     private LadderAction _ladderAction = LadderAction.Blocked;
     private bool _isRunningLadderAction;
     private D2RLoaderInventory? _loaderInventory;
@@ -212,7 +214,8 @@ public partial class LaunchView : UserControl
             && _ladderAction is LadderAction.Waiting or LadderAction.Play)
         {
             if (_ladderSchedule?.CanPlay(SelectedLadder) != true) _ladderAction = LadderAction.Waiting;
-            StartGameButton.Content = LadderActionLabel(_ladderAction);
+            SetStartButtonText(LadderActionLabel(_ladderAction, HasAvailableLadder));
+            StartGameButton.Classes.Set("blocked", false);
             if (_ladderAction == LadderAction.Waiting) StartGameButton.IsEnabled = false;
         }
 
@@ -535,24 +538,60 @@ public partial class LaunchView : UserControl
         var isOnlineSteamFlatpak = isOnlineExperience
                                    && profile.Type == InstallationType.Steam
                                    && GameLauncherService.IsSteamFlatpakInstall(profile.InstallDirectory);
-        
+
+        var canShowLadderBlocker = !_installationOnly
+                                   && profile.Type != InstallationType.D2RMM
+                                   && isLadderExperience
+                                   && isValidated
+                                   && ladderAvailable
+                                   && !_isRunningLadderAction;
+        if (!canShowLadderBlocker)
+        {
+            _activeLadderBlockerNotice = null;
+        }
+        else if (!_isRefreshingLadders && !_isRefreshingLadderPolicy)
+        {
+            _activeLadderBlockerNotice = LadderBlockerPresentation.Resolve(
+                _ladderBundleReadiness,
+                _missingRequiredLadderExtensions,
+                loaderAvailable,
+                loaderUnavailableReason,
+                _ladderAction == LadderAction.Blocked,
+                profile.Type);
+        }
+        UpdateLadderBlockedBanner();
+
         if (profile.Type == InstallationType.D2RMM)
         {
-            StartGameButton.Content = "Install Tweaks";
+            SetStartButtonText("Install Tweaks");
+            StartGameButton.Classes.Set("blocked", false);
             StartGameDescription.Text = "Clicking 'Install Tweaks' will apply tweaks and adjustments to the files in your D2RMM/mods/Reimagined/data directory.";
             StartGameButton.IsEnabled = !_isLaunching && !SteamGameHandoff.IsLaunchPendingOrRunning && isValidated && isModDetected;
+            ToolTip.SetTip(StartGameContainer, null);
         }
         else
         {
-            StartGameButton.Content = isLadderExperience
-                ? LadderActionLabel(_ladderAction)
-                : "Start Game";
+            if (_activeLadderBlockerNotice is { } blockerNotice)
+            {
+                SetBlockedStartButtonContent(blockerNotice.ButtonTitle, blockerNotice.ButtonSubtitle);
+                StartGameButton.Classes.Set("blocked", true);
+            }
+            else
+            {
+                SetStartButtonText(isLadderExperience
+                    ? LadderActionLabel(_ladderAction, ladderAvailable)
+                    : "Start Game");
+                StartGameButton.Classes.Set("blocked", false);
+            }
+
             StartGameDescription.Text = isOnlineExperience
                 ? "Starts D2RLoader with Reimagined selected. Choose multiplayer in-game to host or join; this does not connect to Battle.net."
                 : isLadderExperience
-                    ? isReimaginedSignedIn
-                        ? LadderActionDescription(_ladderAction)
-                        : "Sign in with your D2R Reimagined website account before starting a ladder character."
+                    ? _activeLadderBlockerNotice is { } blockedDescription
+                        ? blockedDescription.NotificationMessage
+                        : isReimaginedSignedIn
+                            ? LadderActionDescription(_ladderAction)
+                            : "Sign in with your D2R Reimagined website account before starting a ladder character."
                     : "Starts the standard Reimagined offline experience with your saved launch options.";
             // A ladder setup step is allowed to run without the mod present -
             // installing it is part of what the step does. Play still requires
@@ -578,6 +617,19 @@ public partial class LaunchView : UserControl
             {
                 StartGameButton.IsEnabled = false;
             }
+
+            var startButtonTooltip = StartGameButton.IsEnabled
+                ? null
+                : _activeLadderBlockerNotice is { } tipBlocker
+                    ? tipBlocker.NotificationMessage
+                    : isLadderExperience && isValidated && ladderAvailable && !isReimaginedSignedIn
+                        ? "Sign in with your D2R Reimagined website account to play on the ladder."
+                        : isLadderExperience && _ladderAction == LadderAction.Waiting
+                            ? LadderActionDescription(LadderAction.Waiting)
+                            : isLadderExperience && _ladderStatusLoaded && !ladderAvailable
+                                ? GetLadderUnavailableMessage()
+                                : null;
+            ToolTip.SetTip(StartGameContainer, startButtonTooltip);
         }
 
         // A ladder that only needs its Download or Update step run is not a
@@ -653,7 +705,11 @@ public partial class LaunchView : UserControl
                     ? LadderLoaderType.ReimaginedLoader
                     : LadderLoaderType.D2RLoader));
 
-        if (!_installationOnly) RefreshLocalFeatures();
+        if (!_installationOnly)
+        {
+            RefreshLocalFeatures();
+            UpdateHeroPolicySummary();
+        }
 
         BackupOnLaunchSummary.Text = $"Backup on Launch: {(profile.AutomaticBackupsEnabled ? $"Yes ({profile.BackupIntervalMinutes}m)" : "No")}";
         BackupIntervalSummary.Text = profile.AutomaticBackupsEnabled
@@ -1290,6 +1346,11 @@ public partial class LaunchView : UserControl
 
     private string GetLadderPolicyUnavailableMessage()
     {
+        if (_activeLadderBlockerNotice is { } blockerNotice)
+        {
+            return blockerNotice.NotificationMessage;
+        }
+
         if (_ladderBundleReadiness is { IsReady: false } bundleReadiness)
         {
             return bundleReadiness.Status;
@@ -1631,13 +1692,17 @@ public partial class LaunchView : UserControl
     private void ShowLadderBundleReadiness(LadderBundleReadiness readiness)
     {
         LadderBundleProblemsPanel.Children.Clear();
+        var installType = MainWindow.Settings.CurrentProfile.Type;
+        var activeBlockers = readiness.ActiveBlockers;
         LadderBundleStatusText.Text = readiness.Problems.Count == 0
             ? readiness.Status
             : !readiness.IsInstalled && readiness.CanRepair
                 ? "Ladder package needs to be downloaded."
                 : readiness.CanRepair
                     ? "Ladder package needs attention. Update it before launching."
-                    : "Ladder launch is blocked. Resolve the issues below.";
+                    : activeBlockers.Count > 0
+                        ? string.Join(" ", activeBlockers.Select(blocker => LadderBlockerPresentation.FormatBlockerForProfile(blocker, installType)))
+                        : readiness.Status;
 
         if (readiness.Problems.Count == 0 || (!readiness.IsInstalled && readiness.CanRepair))
         {
@@ -1646,6 +1711,57 @@ public partial class LaunchView : UserControl
         }
 
         LadderBundleProblemsPanel.IsVisible = true;
+        if (activeBlockers.Count > 0)
+        {
+            var blockerSection = new StackPanel { Spacing = 4 };
+            blockerSection.Children.Add(new TextBlock
+            {
+                Text = activeBlockers.Count == 1 ? "Action required" : $"Action required ({activeBlockers.Count})",
+                FontWeight = FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(Color.Parse("#F07178")),
+                TextWrapping = TextWrapping.Wrap
+            });
+            foreach (var blocker in activeBlockers)
+            {
+                var formatted = LadderBlockerPresentation.FormatBlockerForProfile(blocker, installType);
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8 };
+                row.Children.Add(new TextBlock
+                {
+                    Text = "•",
+                    Foreground = new SolidColorBrush(Color.Parse("#F07178")),
+                    FontWeight = FontWeight.Bold
+                });
+                var label = new TextBlock
+                {
+                    Text = formatted,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(Color.Parse("#F7F1E3"))
+                };
+                ToolTip.SetTip(label, formatted);
+                Grid.SetColumn(label, 1);
+                row.Children.Add(label);
+                blockerSection.Children.Add(row);
+            }
+
+            LadderBundleProblemsPanel.Children.Add(new Border
+            {
+                Classes = { "danger-banner" },
+                Padding = new Thickness(10, 8),
+                Child = blockerSection
+            });
+        }
+
+        var blockerMessages = activeBlockers
+            .Select(blocker => blocker.Message)
+            .ToHashSet(StringComparer.Ordinal);
+        var remainingProblems = readiness.Problems
+            .Where(problem => !blockerMessages.Contains(problem))
+            .ToArray();
+        if (remainingProblems.Length == 0)
+        {
+            return;
+        }
+
         var categories = new[]
         {
             (Suffix: " was modified after installation.", Title: "Modified files"),
@@ -1654,7 +1770,7 @@ public partial class LaunchView : UserControl
             (Suffix: " needs to be removed from the active mod folder.", Title: "Files to remove from the active mod folder"),
             (Suffix: " needs to be downloaded or updated.", Title: "Extensions to download or update")
         };
-        var groups = readiness.Problems.Select(problem =>
+        var groups = remainingProblems.Select(problem =>
         {
             var category = categories.FirstOrDefault(candidate => problem.EndsWith(candidate.Suffix, StringComparison.Ordinal));
             var label = category.Suffix is null
@@ -1917,18 +2033,119 @@ public partial class LaunchView : UserControl
     private bool IsLadderSetupAction(bool isLadderExperience)
         => isLadderExperience && _ladderAction is LadderAction.Download or LadderAction.Update or LadderAction.Restore;
 
-    private string LadderActionLabel(LadderAction action) => (_isRefreshingLadders || _isRefreshingLadderPolicy)
+    private string LadderActionLabel(LadderAction action, bool ladderAvailable = true) => (_isRefreshingLadders || _isRefreshingLadderPolicy)
         ? "Checking ladder..."
-        : action switch
+        : !ladderAvailable
+            ? _ladderLoadError is not null ? "Ladder Unavailable" : "No Active Ladder"
+            : action switch
+            {
+                LadderAction.Download => "Download",
+                LadderAction.Update => "Update",
+                LadderAction.Restore => "Restore Ladder",
+                LadderAction.Play => _ladderSchedule?.IsPreview(SelectedLadder) == true ? "Start Admin Preview" : "Start Game",
+                LadderAction.Waiting => LadderLaunchSchedule.Countdown(
+                    SelectedLadder?.StartDateUtc ?? DateTimeOffset.MinValue, _ladderSchedule?.Now ?? DateTimeOffset.UtcNow),
+                _ => "Start Game"
+            };
+
+    private void SetStartButtonText(string label)
+    {
+        _blockedButtonContentKey = null;
+        if (!Equals(StartGameButton.Content, label))
         {
-            LadderAction.Download => "Download",
-            LadderAction.Update => "Update",
-            LadderAction.Restore => "Restore Ladder",
-            LadderAction.Play => _ladderSchedule?.IsPreview(SelectedLadder) == true ? "Start Admin Preview" : "Start Game",
-            LadderAction.Waiting => LadderLaunchSchedule.Countdown(
-                SelectedLadder?.StartDateUtc ?? DateTimeOffset.MinValue, _ladderSchedule?.Now ?? DateTimeOffset.UtcNow),
-            _ => "Start Game"
+            StartGameButton.Content = label;
+        }
+    }
+
+    private void SetBlockedStartButtonContent(string title, string subtitle)
+    {
+        var key = (title, subtitle);
+        if (_blockedButtonContentKey == key && StartGameButton.Content is StackPanel)
+        {
+            return;
+        }
+
+        _blockedButtonContentKey = key;
+        var panel = new StackPanel
+        {
+            Spacing = 2,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center
         };
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 15,
+            FontWeight = FontWeight.Bold,
+            Foreground = new SolidColorBrush(Color.Parse("#F7E4B8")),
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11.5,
+                FontWeight = FontWeight.Normal,
+                Foreground = new SolidColorBrush(Color.Parse("#F2C2C5")),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        StartGameButton.Content = panel;
+    }
+
+    private void UpdateLadderBlockedBanner()
+    {
+        LadderBlockedBanner.IsVisible = _activeLadderBlockerNotice is not null;
+        if (_activeLadderBlockerNotice is not { } notice)
+        {
+            return;
+        }
+
+        LadderBlockedBannerTitle.Text = notice.BannerTitle;
+        LadderBlockedBannerMessage.Text = notice.BannerMessage;
+        LadderBlockedBannerHint.Text = notice.BannerHint ?? string.Empty;
+        LadderBlockedBannerHint.IsVisible = !string.IsNullOrWhiteSpace(notice.BannerHint);
+        LadderBlockedActionButton.IsVisible = notice.ActionKind != LadderBlockerActionKind.None;
+        LadderBlockedActionButton.Content = notice.ActionLabel ?? string.Empty;
+        var isRechecking = _isRefreshingLadders || _isRefreshingLadderPolicy;
+        LadderBlockedActionButton.IsEnabled = !isRechecking && !_isLaunching && !_isRunningLadderAction && !MainWindow.IsInstallInProgress;
+        LadderBlockedRecheckButton.Content = isRechecking ? "Checking..." : "Re-check";
+        LadderBlockedRecheckButton.IsEnabled = !isRechecking
+                                               && !_isLaunching && !_isRunningLadderAction && !MainWindow.IsInstallInProgress;
+    }
+
+    private async void OnLadderBlockedActionClick(object? sender, RoutedEventArgs e)
+    {
+        if (_activeLadderBlockerNotice is not { } notice)
+        {
+            return;
+        }
+
+        if (notice.ActionKind == LadderBlockerActionKind.CheckLauncherUpdate
+            && MainWindow.Instance is { } mainWindow)
+        {
+            await mainWindow.CheckForLauncherUpdatesManuallyAsync();
+        }
+    }
+
+    private async void OnLadderBlockedRecheckClick(object? sender, RoutedEventArgs e)
+    {
+        if (_pluginBusy || _isLaunching || _isRunningLadderAction || MainWindow.IsInstallInProgress)
+        {
+            return;
+        }
+
+        if (MainWindow.Settings.CurrentProfile.LaunchExperience != LaunchExperience.Ladder)
+        {
+            return;
+        }
+
+        await RefreshLadderStateAsync();
+    }
 
     private string LadderActionDescription(LadderAction action) => action switch
     {
@@ -2135,6 +2352,7 @@ public partial class LaunchView : UserControl
         }
 
         MainWindow.Settings.CurrentProfile.SelectedLadderId = ladder.Id;
+        _activeLadderBlockerNotice = null;
         await SettingsManager.SaveAsync(MainWindow.Settings);
         _ = RefreshLadderRegionsAsync();
         await RefreshLadderExtensionPolicyAsync();
@@ -2554,6 +2772,49 @@ public partial class LaunchView : UserControl
             Notifications.SendNotification(
                 "Choose the Diablo II: Resurrected folder that contains D2R.exe before launching.",
                 "Error");
+            return;
+        }
+
+        if (profile.LaunchExperience == LaunchExperience.Ladder)
+        {
+            if (_isRefreshingLadders || _isRefreshingLadderPolicy)
+            {
+                return;
+            }
+
+            if (_activeLadderBlockerNotice is { } blocker)
+            {
+                Notifications.SendNotification(blocker.NotificationMessage, blocker.NotificationTitle);
+                if (LadderBlockedBanner.IsVisible)
+                {
+                    LadderBlockedBanner.BringIntoView();
+                }
+                return;
+            }
+
+            if (!_launcherAuthenticationService.IsSignedIn)
+            {
+                Notifications.SendNotification(
+                    "Sign in with your D2R Reimagined website account to play on the ladder.",
+                    "Sign in required");
+                return;
+            }
+
+            if (!HasAvailableLadder)
+            {
+                Notifications.SendNotification(GetLadderUnavailableMessage(), "Ladder unavailable");
+                return;
+            }
+
+            if (_ladderAction == LadderAction.Waiting)
+            {
+                Notifications.SendNotification(
+                    LadderActionDescription(LadderAction.Waiting),
+                    "Ladder not live yet");
+                return;
+            }
+
+            Notifications.SendNotification(GetLadderPolicyUnavailableMessage(), "Ladder blocked");
             return;
         }
 

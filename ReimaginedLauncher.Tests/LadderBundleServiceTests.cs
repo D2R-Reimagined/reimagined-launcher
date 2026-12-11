@@ -20,12 +20,15 @@ public sealed class LadderBundleServiceTests : IDisposable
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
     private readonly ECDsa _signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly string? _previousPublicKey;
+    private readonly Func<string, string?>? _previousGameVersionReader;
     private readonly string _installDirectory;
 
     public LadderBundleServiceTests()
     {
         _previousPublicKey = LadderBundleService.TrustedKeyOverridePem;
+        _previousGameVersionReader = LadderBundleService.GameVersionReaderOverride;
         LadderBundleService.TrustedKeyOverridePem = _signingKey.ExportSubjectPublicKeyInfoPem();
+        LadderBundleService.GameVersionReaderOverride = null;
         _installDirectory = Path.Combine(Path.GetTempPath(), "reimagined-ladder-bundle-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_installDirectory);
         File.WriteAllBytes(Path.Combine(_installDirectory, "D2RLoader.exe"), [0x4D, 0x5A]);
@@ -1154,17 +1157,64 @@ public sealed class LadderBundleServiceTests : IDisposable
     private BundleFixture CreateBundle(params (string Id, string FileName, byte[] Content)[] files)
         => CreateBundle(files, files.Select(file => file.Content).ToArray());
 
+    [Fact]
+    public async Task GameVersionMismatchBlocksReadinessWithStructuredBlockerAndActionableStatus()
+    {
+        var files = new[] { ("maps", "d2rl-maps.dll", "map-code"u8.ToArray()) };
+        var fixture = CreateBundle(
+            files,
+            files.Select(file => file.Item3).ToArray(),
+            supportedGameVersion: "3.4");
+        File.WriteAllText(Path.Combine(_installDirectory, "D2R.exe"), "game");
+        LadderBundleService.GameVersionReaderOverride = _ => "3.3.93847";
+
+        var readiness = await CreateService(fixture.Archive).GetReadinessAsync(_installDirectory, fixture.Descriptor);
+
+        Assert.False(readiness.IsReady);
+        Assert.False(readiness.CanRepair);
+        var blocker = Assert.Single(readiness.ActiveBlockers);
+        Assert.Equal(LadderBlockerKind.GameVersionMismatch, blocker.Kind);
+        Assert.Equal("3.4", blocker.RequiredVersion);
+        Assert.Equal("3.3.93847", blocker.InstalledVersion);
+        Assert.Contains("3.4", readiness.Status);
+        Assert.Contains("3.3.93847", readiness.Status);
+        Assert.Contains("Battle.net or Steam", readiness.Status);
+        Assert.DoesNotContain("Ladder bundle is not downloaded.", readiness.Status);
+        Assert.Contains("Ladder bundle is not downloaded.", readiness.Problems);
+    }
+
+    [Fact]
+    public async Task LauncherVersionMismatchBlocksReadinessWithStructuredBlocker()
+    {
+        var files = new[] { ("maps", "d2rl-maps.dll", "map-code"u8.ToArray()) };
+        var fixture = CreateBundle(
+            files,
+            files.Select(file => file.Item3).ToArray(),
+            minimumLauncherVersion: "99.0.0");
+
+        var readiness = await CreateService(fixture.Archive).GetReadinessAsync(_installDirectory, fixture.Descriptor);
+
+        Assert.False(readiness.IsReady);
+        Assert.False(readiness.CanRepair);
+        var blocker = Assert.Single(readiness.ActiveBlockers);
+        Assert.Equal(LadderBlockerKind.LauncherUpdateRequired, blocker.Kind);
+        Assert.Equal("99.0.0", blocker.RequiredVersion);
+        Assert.Equal(LadderBundleService.LauncherVersion, blocker.InstalledVersion);
+    }
+
     private BundleFixture CreateBundle(
         (string Id, string FileName, byte[] Content)[] signedFiles,
         byte[][] archivedContents,
         int schemaVersion = 2,
         IReadOnlyDictionary<string, string>? targetPaths = null,
         bool withFiles = false,
-        string requiredD2RLoaderVersion = "0.0.0")
+        string requiredD2RLoaderVersion = "0.0.0",
+        string minimumLauncherVersion = "0.0.0",
+        string supportedGameVersion = "*")
     {
         var bundleId = Guid.NewGuid();
         var ladderId = Guid.NewGuid();
-        var compatibility = new LadderBundleCompatibility("0.0.0", requiredD2RLoaderVersion, "", "", "", "*");
+        var compatibility = new LadderBundleCompatibility(minimumLauncherVersion, requiredD2RLoaderVersion, "", "", "", supportedGameVersion);
         var manifestFiles = signedFiles.Select(file =>
         {
             var isPlugin = file.FileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
@@ -1260,6 +1310,7 @@ public sealed class LadderBundleServiceTests : IDisposable
     public void Dispose()
     {
         LadderBundleService.TrustedKeyOverridePem = _previousPublicKey;
+        LadderBundleService.GameVersionReaderOverride = _previousGameVersionReader;
         _signingKey.Dispose();
         if (Directory.Exists(_installDirectory))
         {

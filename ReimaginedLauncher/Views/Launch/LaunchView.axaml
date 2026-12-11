@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:utilities="clr-namespace:ReimaginedLauncher.Utilities" xmlns:httpModels="clr-namespace:ReimaginedLauncher.HttpClients.Models" xmlns:launch="clr-namespace:ReimaginedLauncher.Views.Launch" mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="700" x:Class="ReimaginedLauncher.Views.Launch.LaunchView">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia" xmlns:utilities="clr-namespace:ReimaginedLauncher.Utilities" xmlns:httpModels="clr-namespace:ReimaginedLauncher.HttpClients.Models" xmlns:launch="clr-namespace:ReimaginedLauncher.Views.Launch" mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="700" x:Class="ReimaginedLauncher.Views.Launch.LaunchView">
   <UserControl.Resources><SolidColorBrush Color="#171615" x:Key="ExpanderHeaderBackground"/><SolidColorBrush Color="#252321" x:Key="ExpanderHeaderBackgroundPointerOver"/><SolidColorBrush Color="#2A1815" x:Key="ExpanderHeaderBackgroundPressed"/><SolidColorBrush Color="#3D372D" x:Key="ExpanderHeaderBorderBrush"/><SolidColorBrush Color="#7B1D18" x:Key="ExpanderHeaderBorderBrushPointerOver"/><SolidColorBrush Color="#9E2D1E" x:Key="ExpanderHeaderBorderBrushPressed"/><Thickness x:Key="ExpanderHeaderPadding">12,4,0,4</Thickness></UserControl.Resources><UserControl.Styles>
     <Style Selector="Button.experience-card">
       <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
@@ -36,13 +36,31 @@
       <Setter Property="LetterSpacing" Value="1"/>
     </Style>
     <Style Selector="Button.hero-start">
-      
-      
-      
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="FontSize" Value="22"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.hero-start.blocked:disabled">
+      <Setter Property="Background" Value="#2A1616"/>
+      <Setter Property="BorderBrush" Value="#C84B4E"/>
+      <Setter Property="BorderThickness" Value="1.5"/>
+      <Setter Property="Foreground" Value="{StaticResource GoldTextBrush}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="Button.hero-start.blocked:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#2A1616"/>
+      <Setter Property="BorderBrush" Value="#C84B4E"/>
+      <Setter Property="BorderThickness" Value="1.5"/>
+      <Setter Property="Foreground" Value="{StaticResource GoldTextBrush}"/>
+    </Style>
+    <Style Selector="Border.danger-banner">
+      <Setter Property="Background" Value="#2A1616"/>
+      <Setter Property="BorderBrush" Value="#C84B4E"/>
+      <Setter Property="BorderThickness" Value="1.5"/>
+      <Setter Property="CornerRadius" Value="8"/>
     </Style>
 
     <Style Selector="Button.hero-help">
@@ -128,7 +146,7 @@
             </Grid>
             <Border x:Name="LaunchPanel" Classes="" Padding="0" Grid.Column="1" MinHeight="0" VerticalAlignment="Stretch" Grid.Row="1">
             <Grid RowDefinitions="*,Auto" RowSpacing="8">
-              <Grid Background="Transparent" PointerPressed="OnStartGameContainerPointerPressed"><Button x:Name="StartGameButton" Classes="hero-start os-accent" Content="Start Game" Click="OnRunClick" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" MinHeight="44" IsEnabled="False" VerticalAlignment="Stretch" Padding="12,6"/>
+              <Grid x:Name="StartGameContainer" Background="Transparent" PointerPressed="OnStartGameContainerPointerPressed"><Button x:Name="StartGameButton" Classes="hero-start os-accent" Content="Start Game" Click="OnRunClick" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" MinHeight="44" IsEnabled="False" VerticalAlignment="Stretch" Padding="12,6"/>
               <launch:StartButtonSheen IsHitTestVisible="False" Focusable="False" IsVisible="False" x:Name="StartGameSheen"/></Grid><Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="9" x:Name="HeroPathBackupPanel" Grid.Row="1">
                 <StackPanel Spacing="3" VerticalAlignment="Center">
                   <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Center">
@@ -185,6 +203,20 @@
                 </StackPanel>
               </Border>
               </StackPanel></Grid>
+          <Border x:Name="LadderBlockedBanner" Classes="danger-banner" Padding="12" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+              <materialIcons:MaterialIcon Kind="AlertCircleOutline" Width="22" Height="22" Foreground="{StaticResource DangerTextBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+              <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                <TextBlock x:Name="LadderBlockedBannerTitle" FontWeight="SemiBold" Foreground="{StaticResource GoldTextBrush}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="LadderBlockedBannerMessage" TextWrapping="Wrap"/>
+                <TextBlock x:Name="LadderBlockedBannerHint" Classes="muted" FontSize="12" TextWrapping="Wrap" IsVisible="False"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="LadderBlockedActionButton" Classes="accent hero-compact" IsVisible="False" Click="OnLadderBlockedActionClick"/>
+                <Button x:Name="LadderBlockedRecheckButton" Classes="hero-compact" Content="Re-check" Click="OnLadderBlockedRecheckClick"/>
+              </StackPanel>
+            </Grid>
+          </Border>
       </StackPanel></Border>
       <Border x:Name="LadderBundleProgressPanel" Grid.Row="1" Classes="panel" Padding="12" Margin="0,0,0,10" IsVisible="False">
         <StackPanel Spacing="6">

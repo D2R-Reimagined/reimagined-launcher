@@ -16,13 +16,35 @@ using System.Threading.Tasks;
 
 namespace ReimaginedLauncher.Utilities;
 
+public enum LadderBlockerKind
+{
+    Other,
+    GameVersionMismatch,
+    LauncherUpdateRequired,
+    UntrustedSigningKey,
+    NoTrustedLoader,
+    LegacyBundle,
+    NoActiveBundle,
+    InvalidInstallDirectory
+}
+
+public sealed record LadderBlocker(
+    LadderBlockerKind Kind,
+    string Message,
+    string? RequiredVersion = null,
+    string? InstalledVersion = null);
+
 public sealed record LadderBundleReadiness(
     bool IsReady,
     bool CanRepair,
     string Status,
     IReadOnlyList<string> Problems,
     bool IsInstalled = false,
-    bool RequiresBundleRepair = true);
+    bool RequiresBundleRepair = true,
+    IReadOnlyList<LadderBlocker>? Blockers = null)
+{
+    public IReadOnlyList<LadderBlocker> ActiveBlockers => Blockers ?? [];
+}
 
 /// <summary>
 /// Percentage is null for steps that cannot report one. Callers should fall
@@ -79,6 +101,11 @@ public sealed class LadderBundleService(
     /// </summary>
     internal static string? TrustedKeyOverridePem { get; set; }
 
+    /// <summary>
+    /// Test seam for simulating installed D2R.exe versions without crafting PE version resources.
+    /// </summary>
+    internal static Func<string, string?>? GameVersionReaderOverride { get; set; }
+
     public async Task<LadderBundleReadiness> GetReadinessAsync(
         string? installDirectory,
         LadderBundleResponse? bundle,
@@ -90,22 +117,41 @@ public sealed class LadderBundleService(
     {
         if (bundle is null)
         {
-            return new LadderBundleReadiness(false, false, "Not Yet Available", ["The ladder is using its legacy extension policy."]);
+            const string message = "The ladder is using its legacy extension policy.";
+            return new LadderBundleReadiness(
+                false,
+                false,
+                "Not Yet Available",
+                [message],
+                Blockers: [new LadderBlocker(LadderBlockerKind.NoActiveBundle, message)]);
         }
 
         if (bundle.SchemaVersion < 2)
-            return new LadderBundleReadiness(false, false, LegacyBundleMessage, [LegacyBundleMessage]);
+            return new LadderBundleReadiness(
+                false,
+                false,
+                LegacyBundleMessage,
+                [LegacyBundleMessage],
+                Blockers: [new LadderBlocker(LadderBlockerKind.LegacyBundle, LegacyBundleMessage)]);
 
         var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory);
         if (string.IsNullOrWhiteSpace(normalized))
         {
-            return new LadderBundleReadiness(false, false, "Select a valid D2R installation.", ["The install directory is unavailable."]);
+            const string message = "The install directory is unavailable.";
+            return new LadderBundleReadiness(
+                false,
+                false,
+                "Select a valid D2R installation.",
+                [message],
+                Blockers: [new LadderBlocker(LadderBlockerKind.InvalidInstallDirectory, message)]);
         }
 
-        var problems = await GetCompatibilityProblemsAsync(normalized, bundle, requiredLoader, cancellationToken, loaderType);
+        var blockers = new List<LadderBlocker>();
+        var problems = await GetCompatibilityProblemsAsync(normalized, bundle, requiredLoader, cancellationToken, loaderType, blockers);
         if (!TryLoadTrustedKey(bundle.SigningKeyId, out var readinessKey, out var keyProblem))
         {
             problems.Add(keyProblem!);
+            blockers.Add(new LadderBlocker(LadderBlockerKind.UntrustedSigningKey, keyProblem!));
         }
         else
         {
@@ -140,6 +186,11 @@ public sealed class LadderBundleService(
             if (manifestProblem is not null)
             {
                 problems.Add(manifestProblem);
+                if (manifestProblem.StartsWith("No trusted", StringComparison.Ordinal)
+                    && blockers.All(blocker => blocker.Kind != LadderBlockerKind.UntrustedSigningKey))
+                {
+                    blockers.Add(new LadderBlocker(LadderBlockerKind.UntrustedSigningKey, manifestProblem));
+                }
             }
 
             var stateMatchesDescriptor = state.Files.Count == bundle.Files.Count
@@ -219,13 +270,13 @@ public sealed class LadderBundleService(
         // nothing here can fix it: the player's game build is Blizzard's, the
         // launcher cannot replace itself mid-check, and a missing signing key
         // means this launcher build shipped wrong.
-        var canRepair = problems.All(problem => !problem.StartsWith("Launcher ", StringComparison.Ordinal)
-                                               && !problem.StartsWith("D2R game", StringComparison.Ordinal)
-                                               && !problem.StartsWith("No trusted", StringComparison.Ordinal));
+        var canRepair = blockers.Count == 0;
         var status = !isInstalled && canRepair
             ? "Ladder bundle is not downloaded."
-            : string.Join(" ", problems);
-        return new LadderBundleReadiness(false, canRepair, status, problems, isInstalled, requiresBundleRepair);
+            : !canRepair
+                ? string.Join(" ", blockers.Select(blocker => blocker.Message))
+                : string.Join(" ", problems);
+        return new LadderBundleReadiness(false, canRepair, status, problems, isInstalled, requiresBundleRepair, blockers);
     }
 
     public async Task InstallOrRepairAsync(
@@ -1023,14 +1074,21 @@ public sealed class LadderBundleService(
         LadderBundleResponse bundle,
         LadderD2RLoaderResponse? pinnedLoader,
         CancellationToken cancellationToken,
-        LadderLoaderType loaderType = LadderLoaderType.D2RLoader)
+        LadderLoaderType loaderType = LadderLoaderType.D2RLoader,
+        List<LadderBlocker>? blockers = null)
     {
         var problems = new List<string>();
         if (TryParseVersionCore(bundle.Compatibility.MinimumLauncherVersion, out var requiredLauncher)
             && TryParseVersionCore(LauncherVersion, out var currentLauncher)
             && currentLauncher < requiredLauncher)
         {
-            problems.Add($"Launcher {bundle.Compatibility.MinimumLauncherVersion} or newer is required; {LauncherVersion} is installed.");
+            var message = $"Launcher {bundle.Compatibility.MinimumLauncherVersion} or newer is required; {LauncherVersion} is installed. Update the D2R Reimagined Launcher.";
+            problems.Add(message);
+            blockers?.Add(new LadderBlocker(
+                LadderBlockerKind.LauncherUpdateRequired,
+                message,
+                bundle.Compatibility.MinimumLauncherVersion,
+                LauncherVersion));
         }
 
         if (loaderType == LadderLoaderType.ReimaginedLoader)
@@ -1038,7 +1096,9 @@ public sealed class LadderBundleService(
             var hostPath = Path.Combine(installDirectory, D2RLoaderInstallerService.ExecutableName(LadderLoaderType.ReimaginedLoader));
             if (pinnedLoader is null || !D2RLoaderInstallerService.IsValidPin(pinnedLoader, LadderLoaderType.ReimaginedLoader))
             {
-                problems.Add("No trusted Reimagined Loader build is published for this ladder.");
+                const string message = "No trusted Reimagined Loader build is published for this ladder.";
+                problems.Add(message);
+                blockers?.Add(new LadderBlocker(LadderBlockerKind.NoTrustedLoader, message));
             }
             else if ((await D2RLoaderInstallerService.GetPinnedMismatchesAsync(installDirectory, pinnedLoader, cancellationToken)).Count > 0)
             {
@@ -1054,7 +1114,9 @@ public sealed class LadderBundleService(
             {
                 if (!D2RLoaderInstallerService.IsValidPin(pinnedLoader, LadderLoaderType.D2RLoader))
                 {
-                    problems.Add("No trusted D2RLoader build is published for this ladder.");
+                    const string message = "No trusted D2RLoader build is published for this ladder.";
+                    problems.Add(message);
+                    blockers?.Add(new LadderBlocker(LadderBlockerKind.NoTrustedLoader, message));
                 }
                 else if ((await D2RLoaderInstallerService.GetPinnedMismatchesAsync(installDirectory, pinnedLoader, cancellationToken)).Count > 0)
                 {
@@ -1121,21 +1183,39 @@ public sealed class LadderBundleService(
             && bundle.Compatibility.SupportedGameVersion != "*"
             && File.Exists(gamePath))
         {
-            var gameVersion = FileVersionInfo.GetVersionInfo(gamePath).FileVersion ?? string.Empty;
-            // FileVersionInfo cannot read PE metadata on Linux; fall back to the
-            // same binary reader the launcher uses for D2RLoader.exe.
-            if (string.IsNullOrWhiteSpace(gameVersion) && OperatingSystem.IsLinux())
-            {
-                gameVersion = D2RLoaderService.ReadFileVersion(gamePath) ?? string.Empty;
-            }
+            var gameVersion = ReadGameVersion(gamePath);
             if (!string.IsNullOrWhiteSpace(gameVersion)
                 && !gameVersion.StartsWith(bundle.Compatibility.SupportedGameVersion, StringComparison.OrdinalIgnoreCase))
             {
-                problems.Add($"D2R game version {bundle.Compatibility.SupportedGameVersion} is required; {gameVersion} is installed.");
+                var message = $"D2R game version {bundle.Compatibility.SupportedGameVersion} is required; {gameVersion} is installed. Update Diablo II: Resurrected in Battle.net or Steam.";
+                problems.Add(message);
+                blockers?.Add(new LadderBlocker(
+                    LadderBlockerKind.GameVersionMismatch,
+                    message,
+                    bundle.Compatibility.SupportedGameVersion,
+                    gameVersion));
             }
         }
 
         return problems;
+    }
+
+    private static string ReadGameVersion(string gamePath)
+    {
+        if (GameVersionReaderOverride is { } reader)
+        {
+            return reader(gamePath) ?? string.Empty;
+        }
+
+        var gameVersion = FileVersionInfo.GetVersionInfo(gamePath).FileVersion ?? string.Empty;
+        // FileVersionInfo cannot read PE metadata on Linux; fall back to the
+        // same binary reader the launcher uses for D2RLoader.exe.
+        if (string.IsNullOrWhiteSpace(gameVersion) && OperatingSystem.IsLinux())
+        {
+            gameVersion = D2RLoaderService.ReadFileVersion(gamePath) ?? string.Empty;
+        }
+
+        return gameVersion;
     }
 
     private static void ValidateManifestDescriptor(LadderBundleResponse bundle, LadderBundleManifest manifest)
