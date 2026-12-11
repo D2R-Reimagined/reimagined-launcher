@@ -159,7 +159,9 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         Assert.Contains("cheat_operators = true", rewritten);
         Assert.Equal("false", LocalD2rdsRigService.KeptSwitch("log_packets_x = true\n", "log_packets"));
         LocalD2rdsRigService.WriteServerConfig(_install, "http://localhost:5000", battleNetJoins: true);
-        Assert.Contains("bnet_token_join = true", File.ReadAllText(Ladder("d2rloader/config/d2rds.toml")));
+        Assert.Contains("bnet_token_join = true", File.ReadAllText(Ladder("rl/config/d2rds.toml")));
+        Assert.Contains("log_packets = true", File.ReadAllText(Ladder("rl/config/d2rds.toml")));
+        Assert.Contains("bnet_token_join = false", File.ReadAllText(Ladder("d2rloader/config/d2rds.toml")));
 
         var secrets = File.ReadAllLines(Path.Combine(_install, "reimagined-secrets", "server.toml"));
         Assert.Contains("api_token = \"control\"", secrets);
@@ -262,17 +264,20 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
     [Fact]
     public async Task Battle_net_lobby_mode_is_set_for_the_session_and_put_back()
     {
-        var path = Write("mods/ReimaginedLadder/d2rloader/config/lobby-bridge.toml",
+        var legacyPath = Write("mods/ReimaginedLadder/d2rloader/config/lobby-bridge.toml",
             "redirect = true\nlobby_mode = \"d2rloader\"\nsentry = true\n");
+        var rlPath = Ladder("rl/config/lobby-bridge.toml");
 
         var originals = await LocalD2rdsRigService.UseBattleNetLobbyAsync(_install);
 
-        var text = await File.ReadAllTextAsync(path);
+        var text = await File.ReadAllTextAsync(rlPath);
         Assert.Contains("lobby_mode = \"battlenet\"", text);
         Assert.DoesNotContain("\"d2rloader\"", text);
         Assert.Contains("sentry = true", text);
+        Assert.Equal("redirect = true\nlobby_mode = \"d2rloader\"\nsentry = true\n", await File.ReadAllTextAsync(legacyPath));
         LocalD2rdsRigService.RestoreConfigs(originals);
-        Assert.Equal("redirect = true\nlobby_mode = \"d2rloader\"\nsentry = true\n", await File.ReadAllTextAsync(path));
+        Assert.False(File.Exists(rlPath));
+        Assert.Equal("redirect = true\nlobby_mode = \"d2rloader\"\nsentry = true\n", await File.ReadAllTextAsync(legacyPath));
 
         // No lobby_mode line yet: one is added. A key that only starts with lobby_mode is left alone.
         Assert.EndsWith("lobby_mode = \"battlenet\"" + Environment.NewLine, LocalD2rdsRigService.WithLobbyMode("redirect = true\n", "battlenet"));
@@ -342,7 +347,7 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
         var originals = await LocalD2rdsRigService.UseBattleNetLobbyAsync(_install);
 
         Assert.Contains("lobby_mode = \"battlenet\"", await File.ReadAllTextAsync(nativeConfig));
-        Assert.Contains("lobby_mode = \"battlenet\"", await File.ReadAllTextAsync(legacyConfig));
+        Assert.Equal("lobby_mode = \"d2rloader\"\n", await File.ReadAllTextAsync(legacyConfig));
         LocalD2rdsRigService.RestoreConfigs(originals);
         Assert.Equal("redirect = true\nlobby_mode = \"d2rloader\"\n", await File.ReadAllTextAsync(nativeConfig));
         Assert.Equal("lobby_mode = \"d2rloader\"\n", await File.ReadAllTextAsync(legacyConfig));
@@ -356,9 +361,8 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
 
         LocalD2rdsRigService.WriteServerConfig(_install, "http://127.0.0.1:5000", battleNetJoins: true);
 
-        var legacyToml = File.ReadAllText(Ladder("d2rloader/config/d2rds.toml"));
+        Assert.False(File.Exists(Ladder("d2rloader/config/d2rds.toml")));
         var rlToml = File.ReadAllText(existingRl);
-        Assert.Contains("bnet_token_join = true", legacyToml);
         Assert.Contains("bnet_token_join = true", rlToml);
         Assert.Contains("log_packets = true", rlToml);
     }

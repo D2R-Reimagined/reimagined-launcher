@@ -52,7 +52,8 @@ public static class ServerSavesConfigService
     public static async Task<bool> EnableAsync(
         string? installDirectory,
         ServerSavesLaunchSettings settings,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool rlOnly = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (string.IsNullOrWhiteSpace(settings.ApiBaseUrl) || string.IsNullOrWhiteSpace(settings.AccessToken))
@@ -78,7 +79,7 @@ public static class ServerSavesConfigService
             ["lobby_server_id"] = D2RLoaderPluginPackage.Quote(settings.LobbyServerId ?? string.Empty)
         };
 
-        return await Package.WriteAsync(installDirectory, values, requireInstalled: true, cancellationToken);
+        return await Package.WriteAsync(installDirectory, values, requireInstalled: true, cancellationToken, rlOnly);
     }
 
     /// <summary>
@@ -88,7 +89,8 @@ public static class ServerSavesConfigService
     /// </summary>
     public static async Task<bool> DisableAsync(
         string? installDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool rlOnly = false)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -101,8 +103,8 @@ public static class ServerSavesConfigService
             ["lobby_server_id"] = "\"\""
         };
 
-        var normalDisabled = await NormalPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken);
-        var ladderDisabled = await Package.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken);
+        var normalDisabled = await NormalPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken, rlOnly);
+        var ladderDisabled = await Package.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken, rlOnly);
         return normalDisabled && ladderDisabled;
     }
 

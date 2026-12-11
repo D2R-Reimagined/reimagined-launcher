@@ -19,8 +19,10 @@ public sealed class LobbyBridgeConfigServiceTests : IDisposable
 
         await LobbyBridgeConfigService.ConfigureForLadderAsync(_installDirectory, LadderLoaderType.ReimaginedLoader);
 
-        var ladderToml = await File.ReadAllTextAsync(LadderConfigPath);
+        var nativePath = Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl", "config", LobbyBridgeConfigService.ConfigFileName);
+        var ladderToml = await File.ReadAllTextAsync(nativePath);
         Assert.Contains("lobby_mode = \"battlenet\"", ladderToml);
+        Assert.False(File.Exists(LadderConfigPath));
     }
 
     [Fact]

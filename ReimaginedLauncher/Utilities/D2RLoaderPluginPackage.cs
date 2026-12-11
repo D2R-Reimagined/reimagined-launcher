@@ -149,11 +149,12 @@ public sealed class D2RLoaderPluginPackage
         string? installDirectory,
         IReadOnlyDictionary<string, string> values,
         bool requireInstalled,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool rlOnly = false)
     {
         var roots = requireInstalled
-            ? ResolveInstalledRoots(installDirectory)
-            : ResolveConfiguredRoots(installDirectory);
+            ? ResolveInstalledRoots(installDirectory, rlOnly)
+            : ResolveConfiguredRoots(installDirectory, rlOnly);
         if (roots.Count == 0)
         {
             return !requireInstalled;
@@ -165,9 +166,19 @@ public sealed class D2RLoaderPluginPackage
             var configPath = GetConfigPath(root);
             try
             {
-                var existing = File.Exists(configPath)
-                    ? await File.ReadAllTextAsync(configPath, cancellationToken)
-                    : ManagedHeader;
+                string existing;
+                if (File.Exists(configPath))
+                {
+                    existing = await File.ReadAllTextAsync(configPath, cancellationToken);
+                }
+                else if (rlOnly && GetLegacyFallbackConfigPath(root) is { } legacyPath && File.Exists(legacyPath))
+                {
+                    existing = await File.ReadAllTextAsync(legacyPath, cancellationToken);
+                }
+                else
+                {
+                    existing = ManagedHeader;
+                }
 
                 var updated = values.Aggregate(existing, (toml, entry) => UpsertScalar(toml, entry.Key, entry.Value));
                 Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
@@ -261,12 +272,45 @@ public sealed class D2RLoaderPluginPackage
         return Path.Combine(loaderRoot, "config", $"{PluginId}.toml");
     }
 
-    /// <summary>Loader roots that actually carry the plugin DLL.</summary>
-    private List<string> ResolveInstalledRoots(string? installDirectory)
+    private string? GetLegacyFallbackConfigPath(string rlRoot)
     {
-        return EnumerateRoots(installDirectory)
-            .Where(HasInstalledPlugin)
-            .ToList();
+        var parent = Path.GetDirectoryName(rlRoot);
+        return string.IsNullOrEmpty(parent)
+            ? null
+            : Path.Combine(parent, LoaderFolderName, "config", $"{PluginId}.toml");
+    }
+
+    /// <summary>Loader roots that actually carry the plugin DLL.</summary>
+    private List<string> ResolveInstalledRoots(string? installDirectory, bool rlOnly = false)
+    {
+        if (!rlOnly)
+        {
+            return EnumerateRoots(installDirectory)
+                .Where(HasInstalledPlugin)
+                .ToList();
+        }
+
+        var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        var roots = new List<string>();
+        var modRl = Path.Combine(normalized, "mods", _modName, ReimaginedLoaderFolderName);
+        var modLegacy = Path.Combine(normalized, "mods", _modName, LoaderFolderName);
+        if (HasInstalledPlugin(modRl) || HasInstalledPlugin(modLegacy))
+        {
+            roots.Add(modRl);
+        }
+
+        var globalRl = Path.Combine(normalized, ReimaginedLoaderFolderName);
+        if (HasInstalledPlugin(globalRl))
+        {
+            roots.Add(globalRl);
+        }
+
+        return roots;
     }
 
     private bool HasInstalledPlugin(string root)
@@ -289,11 +333,28 @@ public sealed class D2RLoaderPluginPackage
     }
 
     /// <summary>Loader roots that already carry a config, installed or not.</summary>
-    private List<string> ResolveConfiguredRoots(string? installDirectory)
+    private List<string> ResolveConfiguredRoots(string? installDirectory, bool rlOnly = false)
     {
-        return EnumerateRoots(installDirectory)
-            .Where(root => File.Exists(GetConfigPath(root)))
-            .ToList();
+        if (!rlOnly)
+        {
+            return EnumerateRoots(installDirectory)
+                .Where(root => File.Exists(GetConfigPath(root)))
+                .ToList();
+        }
+
+        var normalized = InstallDirectoryValidator.NormalizeInstallDirectory(installDirectory);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        return new[]
+        {
+            Path.Combine(normalized, "mods", _modName, ReimaginedLoaderFolderName),
+            Path.Combine(normalized, ReimaginedLoaderFolderName)
+        }
+        .Where(root => File.Exists(GetConfigPath(root)))
+        .ToList();
     }
 
     private IEnumerable<string> EnumerateRoots(string? installDirectory)

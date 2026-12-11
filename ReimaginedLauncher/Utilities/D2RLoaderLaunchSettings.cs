@@ -2,16 +2,30 @@ using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using ReimaginedLauncher.HttpClients.Models;
 
 namespace ReimaginedLauncher.Utilities;
 
 public static partial class D2RLoaderService
 {
-    internal static void SetDefaultMod(string installDirectory, LaunchExperience experience)
-        => UpdateLoaderConfig(
+    internal static void SetDefaultMod(
+        string installDirectory,
+        LaunchExperience experience,
+        LadderLoaderType? loaderType = null)
+    {
+        if (loaderType == LadderLoaderType.ReimaginedLoader)
+        {
+            WriteUpdatedConfig(
+                Path.Combine(installDirectory, "rl", "config", "rl.toml"),
+                existing => UpdateDefaultMod(existing, experience, "rl"));
+            return;
+        }
+
+        UpdateLoaderConfig(
             installDirectory,
             existing => UpdateDefaultMod(existing, experience),
             existing => UpdateDefaultMod(existing, experience, "rl"));
+    }
 
     /// <summary>
     /// D2RLoader's developer log details, which a d2rds reads back from the log to

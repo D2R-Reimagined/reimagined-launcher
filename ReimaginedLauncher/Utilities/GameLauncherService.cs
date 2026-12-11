@@ -825,7 +825,12 @@ public class GameLauncherService
                 if (!File.Exists(Path.Combine(SteamGameHandoff.StateDirectory, "registration.json")))
                     throw new InvalidOperationException("Register the native launcher's Steam game session before playing in Gaming Mode. See LINUX.md for one-time setup.");
                 if (D2RLoaderService.IsInstalled(profile.InstallDirectory) || useReimaginedLoader)
-                    D2RLoaderService.SetDefaultMod(profile.InstallDirectory!, profile.LaunchExperience);
+                    D2RLoaderService.SetDefaultMod(
+                        profile.InstallDirectory!,
+                        profile.LaunchExperience,
+                        profile.LaunchExperience == LaunchExperience.Ladder && useReimaginedLoader
+                            ? LadderLoaderType.ReimaginedLoader
+                            : null);
                 var handoff = SteamGameHandoff.Start(profile, launchParameters, reservation, loaderType);
                 ActiveSteamHandoff = handoff.Session;
                 return handoff.Command;
@@ -1032,7 +1037,12 @@ public class GameLauncherService
         try
         {
             if (D2RLoaderService.IsInstalled(profile.InstallDirectory) || useReimaginedLoader)
-                D2RLoaderService.SetDefaultMod(profile.InstallDirectory!, profile.LaunchExperience);
+                D2RLoaderService.SetDefaultMod(
+                    profile.InstallDirectory!,
+                    profile.LaunchExperience,
+                    profile.LaunchExperience == LaunchExperience.Ladder && useReimaginedLoader
+                        ? LadderLoaderType.ReimaginedLoader
+                        : null);
             var process = Process.Start(processStartInfo);
             if (process == null)
             {

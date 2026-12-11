@@ -251,21 +251,34 @@ public static class LocalD2rdsRigService
     /// when the session ends - so a real ladder launch afterwards is not left
     /// talking to a local API.
     /// </summary>
-    public static async Task<IReadOnlyDictionary<string, string?>> PointAtApiAsync(string installDirectory, string apiBaseUrl)
+    public static async Task<IReadOnlyDictionary<string, string?>> PointAtApiAsync(
+        string installDirectory,
+        string apiBaseUrl,
+        bool rlOnly = false)
     {
         var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var value = D2RLoaderPluginPackage.Quote(D2RLoaderPluginPackage.NormalizeBaseUrl(apiBaseUrl));
         var header = $"# Written by the Reimagined launcher for a local d2rds test.{Environment.NewLine}";
         var ladderRoot = ModInstallationPaths.LadderModRoot(installDirectory);
+        var targets = rlOnly
+            ? new[] { ("rl", ".rlplugin.dll") }
+            : new[] { ("d2rloader", ".dll"), ("rl", ".rlplugin.dll") };
         foreach (var id in UnmanagedApiPlugins)
         {
-            foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", $"d2rl-{id}.dll"), ("rl", $"{id}.rlplugin.dll") })
+            foreach (var (loaderFolder, suffix) in targets)
             {
+                var fileName = loaderFolder == "rl" ? $"{id}{suffix}" : $"d2rl-{id}{suffix}";
                 if (!File.Exists(Path.Combine(ladderRoot, loaderFolder, "plugins", fileName))) continue;
                 var path = Path.Combine(ladderRoot, loaderFolder, "config", id + ".toml");
                 var existing = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
                 originals[path] = existing;
-                var updated = D2RLoaderPluginPackage.UpsertScalar(existing ?? header, "api_base_url", value);
+                var seed = existing;
+                if (seed is null && rlOnly)
+                {
+                    var legacyPath = Path.Combine(ladderRoot, "d2rloader", "config", id + ".toml");
+                    if (File.Exists(legacyPath)) seed = await File.ReadAllTextAsync(legacyPath);
+                }
+                var updated = D2RLoaderPluginPackage.UpsertScalar(seed ?? header, "api_base_url", value);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 await File.WriteAllTextAsync(path, updated, new UTF8Encoding(false));
             }
@@ -322,11 +335,16 @@ public static class LocalD2rdsRigService
         if (apiBaseUrl.IndexOfAny(['"', '\\', '\r', '\n']) >= 0) throw new ArgumentException("The API address cannot be written to d2rds.toml.");
         var ladderModRoot = ModInstallationPaths.LadderModRoot(installDirectory);
 
-        void WriteConfigAt(string path)
+        var rlConfigPath = Path.Combine(ladderModRoot, "rl", "config", "d2rds.toml");
+        var legacyConfigPath = Path.Combine(ladderModRoot, "d2rloader", "config", "d2rds.toml");
+
+        void WriteConfigAt(string path, string? fallbackReadPath = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             // Diagnostic switches a staff member set by hand survive the rewrite (off otherwise).
-            var previous = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+            var previous = File.Exists(path)
+                ? File.ReadAllText(path)
+                : (fallbackReadPath is not null && File.Exists(fallbackReadPath) ? File.ReadAllText(fallbackReadPath) : string.Empty);
             var logPackets = KeptSwitch(previous, "log_packets");
             var captureJoinSaves = KeptSwitch(previous, "capture_join_saves");
             var config = $"""
@@ -373,9 +391,14 @@ public static class LocalD2rdsRigService
             File.WriteAllText(path, config.ReplaceLineEndings(Environment.NewLine), new UTF8Encoding(false));
         }
 
-        WriteConfigAt(Path.Combine(ladderModRoot, "d2rloader", "config", "d2rds.toml"));
+        if (battleNetJoins)
+        {
+            WriteConfigAt(rlConfigPath, legacyConfigPath);
+            return;
+        }
 
-        var rlConfigPath = Path.Combine(ladderModRoot, "rl", "config", "d2rds.toml");
+        WriteConfigAt(legacyConfigPath);
+
         var rlPluginPath = Path.Combine(ladderModRoot, "rl", "plugins", "d2rds.rlplugin.dll");
         if (File.Exists(rlPluginPath) || File.Exists(rlConfigPath))
         {
@@ -516,27 +539,17 @@ public static class LocalD2rdsRigService
     public static async Task<IReadOnlyDictionary<string, string?>> UseBattleNetLobbyAsync(string installDirectory)
     {
         var ladderRoot = ModInstallationPaths.LadderModRoot(installDirectory);
-        var targets = new List<string>();
-        foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", LobbyBridgeConfigService.PluginFileName), ("rl", LobbyBridgeConfigService.NativePluginFileName) })
-        {
-            var pluginPath = Path.Combine(ladderRoot, loaderFolder, "plugins", fileName);
-            var configPath = Path.Combine(ladderRoot, loaderFolder, "config", LobbyBridgeConfigService.ConfigFileName);
-            if (File.Exists(pluginPath) || File.Exists(configPath))
-                targets.Add(configPath);
-        }
+        var rlConfigPath = Path.Combine(ladderRoot, "rl", "config", LobbyBridgeConfigService.ConfigFileName);
+        var legacyConfigPath = Path.Combine(ladderRoot, "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName);
 
-        if (targets.Count == 0)
-            targets.Add(Path.Combine(ladderRoot, "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName));
-
-        var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in targets)
+        var original = File.Exists(rlConfigPath) ? await File.ReadAllTextAsync(rlConfigPath) : null;
+        var seed = original ?? (File.Exists(legacyConfigPath) ? await File.ReadAllTextAsync(legacyConfigPath) : null);
+        Directory.CreateDirectory(Path.GetDirectoryName(rlConfigPath)!);
+        await File.WriteAllTextAsync(rlConfigPath, WithLobbyMode(seed, "battlenet"), new UTF8Encoding(false));
+        return new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
-            var original = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-            originals[path] = original;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, WithLobbyMode(original, "battlenet"), new UTF8Encoding(false));
-        }
-        return originals;
+            [rlConfigPath] = original
+        };
     }
 
     /// <summary>The config text with its lobby_mode line set (replaced, or added at the end).</summary>
