@@ -53,6 +53,21 @@ public sealed class LutrisServiceTests : IDisposable
         Assert.Equal("Windows", d2r.Platform);
     }
 
+    [Fact]
+    public void ParseGameListHandlesStringIds()
+    {
+        const string json = """
+        [
+            {"id": "145"},
+            {"id": "invalid"}
+        ]
+        """;
+
+        var game = Assert.Single(LutrisService.ParseGameList(json));
+
+        Assert.Equal(145, game.Id);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
