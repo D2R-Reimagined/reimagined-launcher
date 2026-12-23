@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - For a release download, no .NET installation is required.
-- For development, install the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+- For development, install the [.NET 11 SDK](https://dotnet.microsoft.com/download).
 - Steam users must enable Steam Play/Proton for Diablo II: Resurrected.
 - Battle.net installations require `wine` to be available on `PATH`.
 - Lutris users require `lutris` to be available on `PATH`, with Diablo II: Resurrected already installed as a Lutris game.
@@ -54,7 +54,7 @@ To build a self-contained Linux binary, specify the Linux runtime and Production
 dotnet publish ReimaginedLauncher/ReimaginedLauncher.csproj -c Production -r linux-x64 --self-contained
 ```
 
-Output will be in `ReimaginedLauncher/bin/Production/net10.0/linux-x64/publish/`.
+Output will be in `ReimaginedLauncher/bin/Production/net11.0/linux-x64/publish/`.
 
 ## D2RLoader Online / Ladder on Linux
 

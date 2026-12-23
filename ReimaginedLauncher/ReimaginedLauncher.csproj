@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <Version>0.20.3</Version>
         <VelopackVersion>1.2.161</VelopackVersion>
@@ -31,11 +31,11 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia" Version="12.1.5" />
+        <PackageReference Include="Avalonia" Version="12.2.2" />
         <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
-        <PackageReference Include="Avalonia.Desktop" Version="12.1.5" />
-        <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.5" />
-        <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.5" />
+        <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+        <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+        <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
         <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
         <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
             <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
@@ -43,10 +43,10 @@
         </PackageReference>
         <PackageReference Include="D2RReimaginedTools.FileExtensions" Version="0.6.2" />
         <PackageReference Include="D2SSharp" Version="0.0.24" />
-        <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
+        <PackageReference Include="HtmlAgilityPack" Version="1.13.2" />
         <PackageReference Include="Material.Icons.Avalonia" Version="3.0.2" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
-        <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.14" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
         <PackageReference Include="Velopack" Version="$(VelopackVersion)" />
     </ItemGroup>
 
@@ -64,6 +64,7 @@
        </None>
        <None Include="Assets\D2RLoaderPlugins\**\*" Exclude="Assets\D2RLoaderPlugins\server-saves\**\*">
          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+         <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
        </None>
        <None Include="Assets\LadderBundleSigningKeys\**\*">
          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

@@ -1,4 +1,7 @@
+using ReimaginedLauncher.HttpClients;
 using ReimaginedLauncher.HttpClients.Models;
+using System.Buffers.Text;
+using System.Globalization;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -170,9 +173,60 @@ public static class LocalD2rdsRigService
               + (missing.Contains("d2rl-d2rds.dll") ? " (scripts\\setup-local-d2rds.ps1 in d2rl-plugins installs it)." : ".");
     }
 
+    // Display-only hint from the local API. The host still verifies the unchanged snapshot.
+    internal static string? PlayerRigName(string? snapshot)
+    {
+        if (snapshot is null || !ReimaginedApiHttpClient.IsCosmeticSnapshotToken(snapshot)) return null;
+        var separator = snapshot.IndexOf('.');
+        if (separator <= 0 || separator == snapshot.Length - 1) return null;
+        var payload = snapshot.AsSpan(0, separator);
+        if (!Base64Url.IsValid(payload)) return null;
+        var fields = Encoding.ASCII.GetString(Base64Url.DecodeFromChars(payload)).Split('|');
+        if (fields.Length != 3 || fields[0] != "mtx1"
+            || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var expiry)
+            || expiry <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return null;
+
+        var mask = 0;
+        foreach (var entry in fields[2].Split(','))
+        {
+            mask |= entry switch
+            {
+                "wisp=vesper-wings" => 1,
+                "wisp=oathbreakers" => 2,
+                "aura=fault-orbit" => 4,
+                "aura=cinder-moths" => 8,
+                "preview=all" => 16,
+                _ => 0
+            };
+        }
+        if ((mask & 16) != 0) return "preview_all";
+        return mask switch
+        {
+            1 => "vesper_wings",
+            2 => "oathbreakers",
+            4 => "fault_orbit",
+            5 => "vesper_wings_fault_orbit",
+            6 => "oathbreakers_fault_orbit",
+            8 => "cinder_moths",
+            9 => "vesper_wings_cinder_moths",
+            10 => "oathbreakers_cinder_moths",
+            _ => null
+        };
+    }
+
+    private static bool IsPlayerDefinition(string relative) => relative is
+        "Reimagined.mpq/data/hd/character/player/amazon.json" or
+        "Reimagined.mpq/data/hd/character/player/assassin.json" or
+        "Reimagined.mpq/data/hd/character/player/barbarian.json" or
+        "Reimagined.mpq/data/hd/character/player/druid.json" or
+        "Reimagined.mpq/data/hd/character/player/necromancer.json" or
+        "Reimagined.mpq/data/hd/character/player/paladin.json" or
+        "Reimagined.mpq/data/hd/character/player/sorceress.json" or
+        "Reimagined.mpq/data/hd/character/player/warlock.json";
+
     /// <summary>
     /// Makes mods\ReimaginedLadder an exact copy of mods\Reimagined, but for the
-    /// kept folders. Files already the same size and time are left alone.
+    /// kept folders and local player definitions selected by the test loadout.
     /// </summary>
     /// <param name="removeDisableDebug">
     /// When true, skips copying <c>data/global/.DISABLE_DEBUG</c> from mods\Reimagined
@@ -180,10 +234,13 @@ public static class LocalD2rdsRigService
     /// developer console are available. When false, copies or preserves the marker so
     /// the local rig behaves like a player session.
     /// </param>
-    public static LocalRigMirrorResult Mirror(string installDirectory, bool removeDisableDebug = true, CancellationToken cancellationToken = default)
+    /// <param name="cosmeticSnapshot">Local test only. Stage equipped HD models before the server and client load.</param>
+    public static LocalRigMirrorResult Mirror(string installDirectory, bool removeDisableDebug = true,
+        CancellationToken cancellationToken = default, string? cosmeticSnapshot = null)
     {
         var source = SourceRoot(installDirectory);
         var target = ModInstallationPaths.LadderModRoot(installDirectory);
+        var rigName = PlayerRigName(cosmeticSnapshot);
         var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int copied = 0, unchanged = 0, removed = 0;
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
@@ -196,16 +253,26 @@ public static class LocalD2rdsRigService
             var ladderRelative = LadderRelative(relative);
             wanted.Add(ladderRelative);
             var destination = Path.Combine(target, ladderRelative.Replace('/', Path.DirectorySeparatorChar));
-            var from = new FileInfo(file);
+            // Players can load by canonical class path without a unit asset event.
+            var player = IsPlayerDefinition(relative);
+            var selected = file;
+            if (player && rigName is not null)
+            {
+                var variant = Path.Combine(Path.GetDirectoryName(file)!, $"{Path.GetFileNameWithoutExtension(file)}_mtx_{rigName}.json");
+                if (File.Exists(variant)) selected = variant;
+                LaunchDiagnostics.Log($"local d2rds rig: {Path.GetFileName(file)} uses {Path.GetFileName(selected)}");
+            }
+            var from = new FileInfo(selected);
             var to = new FileInfo(destination);
-            if (to.Exists && to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc)
+            if (to.Exists && to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc
+                && (!player || File.ReadAllBytes(selected).AsSpan().SequenceEqual(File.ReadAllBytes(destination))))
             {
                 unchanged++;
                 continue;
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination, overwrite: true);
+            File.Copy(selected, destination, overwrite: true);
             File.SetLastWriteTimeUtc(destination, from.LastWriteTimeUtc);
             copied++;
         }

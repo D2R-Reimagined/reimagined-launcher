@@ -163,9 +163,15 @@ public partial class LaunchView
             GameSessionSecretsService.Delete(install);
             await GameSessionSecretsService.ScrubPluginConfigsAsync(install);
 
+            gameToken = await _launcherAuthenticationService.CreateGameTokenAsync()
+                        ?? throw new InvalidOperationException("The API did not issue a game session token.");
+            var cosmeticSnapshot = await _apiHttpClient.GetCosmeticSnapshotAsync(gameToken.AccessToken);
+
             SetLocalRigStatus("Mirroring mods\\Reimagined into mods\\ReimaginedLadder...");
             var removeDisableDebug = MainWindow.Settings.LocalRigRemoveDisableDebug;
-            var mirror = await Task.Run(() => LocalD2rdsRigService.Mirror(install!, removeDisableDebug));
+            var mirror = await Task.Run(() => LocalD2rdsRigService.Mirror(install!, removeDisableDebug,
+                cosmeticSnapshot: loader == LocalRigLoader.ReimaginedLoader && _apiHttpClient.BaseAddress.IsLoopback
+                    ? cosmeticSnapshot : null));
             LaunchDiagnostics.Log($"local d2rds rig: mirror copied {mirror.Copied}, kept {mirror.Unchanged}, removed {mirror.Removed} file(s).");
             if (!await ServerSavesConfigService.DisableAsync(install))
                 throw new InvalidOperationException("server-saves.toml could not be reset before the server starts.");
@@ -195,8 +201,6 @@ public partial class LaunchView
             _localRigServer.ExceptWith(beforeServer);
 
             SetLocalRigStatus("Server up; starting the game...");
-            gameToken = await _launcherAuthenticationService.CreateGameTokenAsync()
-                        ?? throw new InvalidOperationException("The API did not issue a game session token.");
             var statusSessionId = Guid.NewGuid().ToString("N");
             if (!await ServerSavesConfigService.EnableAsync(install, new ServerSavesLaunchSettings(
                     apiBase, gameToken.AccessToken, session.LadderId, session.LaunchTicket, statusSessionId)))
@@ -224,7 +228,6 @@ public partial class LaunchView
             }
             _localRigConfigs = configs;
 
-            var cosmeticSnapshot = await _apiHttpClient.GetCosmeticSnapshotAsync(gameToken.AccessToken);
             if (!await GameSessionSecretsService.WriteAsync(install, new GameSessionSecrets(
                     gameToken.AccessToken, gameToken.ExpiresAtUtc, session.LaunchTicket, statusSessionId, cosmeticSnapshot)))
                 throw new InvalidOperationException("The session file could not be written.");

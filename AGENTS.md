@@ -1,7 +1,7 @@
 These instructions apply to the entire repository.
 - This repo contains an Avalonia desktop launcher in `ReimaginedLauncher/`.
 - The main project file is `ReimaginedLauncher/ReimaginedLauncher.csproj`.
-- The app targets `net10.0` with nullable reference types enabled.
+- The app targets `net11.0` with nullable reference types enabled.
 - UI views live in `ReimaginedLauncher/Views/` with paired `.axaml` and `.axaml.cs` files.
 - Keep changes focused and minimal; do not refactor unrelated code.
 - Preserve the existing C# style, file-scoped namespaces, and naming patterns.

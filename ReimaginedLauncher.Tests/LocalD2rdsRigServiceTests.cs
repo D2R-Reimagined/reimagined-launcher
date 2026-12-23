@@ -23,6 +23,54 @@ public sealed class LocalD2rdsRigServiceTests : IDisposable
 
     private string Ladder(string relative) => Path.Combine(_install, "mods", "ReimaginedLadder", relative.Replace('/', Path.DirectorySeparatorChar));
 
+    private static string Snapshot(string slots, long expiry = 4102444800)
+    {
+        var body = System.Text.Encoding.ASCII.GetBytes($"mtx1|{expiry}|{slots}");
+        return System.Buffers.Text.Base64Url.EncodeToString(body) + ".AAAA";
+    }
+
+    [Theory]
+    [InlineData("aura=fault-orbit,footsteps=celestial-rift,wisp=vesper-wings", "vesper_wings_fault_orbit")]
+    [InlineData("wisp=oathbreakers,aura=cinder-moths", "oathbreakers_cinder_moths")]
+    [InlineData("wisp=vesper-wings,aura=cinder-moths", "vesper_wings_cinder_moths")]
+    [InlineData("wisp=oathbreakers,aura=fault-orbit", "oathbreakers_fault_orbit")]
+    [InlineData("wisp=vesper-wings", "vesper_wings")]
+    [InlineData("wisp=oathbreakers", "oathbreakers")]
+    [InlineData("aura=fault-orbit", "fault_orbit")]
+    [InlineData("aura=cinder-moths", "cinder_moths")]
+    [InlineData("preview=all,wisp=vesper-wings", "preview_all")]
+    [InlineData("wisp=harrowing-wisp,aura=harrowing-aura", null)]
+    [InlineData("wisp=vesper-wings,wisp=oathbreakers", null)]
+    public void Local_rig_maps_snapshot_slots_to_player_models(string slots, string? expected)
+    {
+        Assert.Equal(expected, LocalD2rdsRigService.PlayerRigName(Snapshot(slots)));
+    }
+
+    [Fact]
+    public void Local_rig_stages_equipped_player_and_restores_it_on_next_mirror()
+    {
+        const string root = "mods/Reimagined/Reimagined.mpq/data/hd/character/player/";
+        const string target = "ReimaginedLadder.mpq/data/hd/character/player/";
+        var original = Write(root + "paladin.json", "stock");
+        var wings = Write(root + "paladin_mtx_vesper_wings_fault_orbit.json", "wings");
+        var swords = Write(root + "paladin_mtx_oathbreakers.json", "sword");
+        Write(root + "amazon.json", "no variant");
+        File.SetLastWriteTimeUtc(wings, File.GetLastWriteTimeUtc(original));
+        File.SetLastWriteTimeUtc(swords, File.GetLastWriteTimeUtc(original));
+
+        LocalD2rdsRigService.Mirror(_install, cosmeticSnapshot: Snapshot("aura=fault-orbit,wisp=vesper-wings"));
+        Assert.Equal("wings", File.ReadAllText(Ladder(target + "paladin.json")));
+        Assert.Equal("stock", File.ReadAllText(original));
+        Assert.Equal("no variant", File.ReadAllText(Ladder(target + "amazon.json")));
+        LocalD2rdsRigService.Mirror(_install, cosmeticSnapshot: Snapshot("wisp=oathbreakers"));
+        Assert.Equal("sword", File.ReadAllText(Ladder(target + "paladin.json")));
+        LocalD2rdsRigService.Mirror(_install);
+        Assert.Equal("stock", File.ReadAllText(Ladder(target + "paladin.json")));
+        Assert.Equal("wings", File.ReadAllText(Ladder(target + "paladin_mtx_vesper_wings_fault_orbit.json")));
+        Assert.Null(LocalD2rdsRigService.PlayerRigName(Snapshot("wisp=oathbreakers", 1)));
+        Assert.Null(LocalD2rdsRigService.PlayerRigName("x.y"));
+    }
+
     [Fact]
     public void Mirror_makes_the_ladder_folder_a_copy_of_the_local_mod_but_its_configs_and_logs()
     {
