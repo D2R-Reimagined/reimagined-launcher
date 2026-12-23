@@ -88,7 +88,7 @@ public sealed class LadderBundleService(
 {
     internal const string LegacyBundleMessage = "This ladder needs a complete signed mod package (schema 2 or newer). Ask the ladder administrator to publish a new package.";
     private const long MaxManifestBytes = 8L * 1024 * 1024;
-    private const long MaxBundleBytes = 512L * 1024 * 1024;
+    internal const long MaxBundleBytes = LadderBundleDownloader.MaxBundleBytes;
     private const long MaxBundleFileBytes = 256L * 1024 * 1024;
     private const long MaxBundleUncompressedBytes = 4L * 1024 * 1024 * 1024;
     private const int MaxBundleFiles = 20_000;
@@ -310,41 +310,45 @@ public sealed class LadderBundleService(
             return;
         }
 
-        var archiveBytes = await ReadCachedArchiveAsync(normalized, bundle, cancellationToken);
-        if (archiveBytes is null)
+        var archiveCachePath = GetArchiveCachePath(normalized, bundle)
+            ?? throw new InvalidDataException("The ladder bundle has an invalid download size or hash.");
+        var hasCachedArchive = await HasVerifiedCachedArchiveAsync(archiveCachePath, bundle, cancellationToken);
+        if (!hasCachedArchive)
         {
             var downloadMessage = $"Downloading signed ladder package r{bundle.Revision}...";
             progress?.Report(new LadderBundleProgress(
                 downloadMessage,
                 0,
                 $"0 B / {FormatBytes(bundle.ArtifactSizeBytes)} | 0%"));
-            archiveBytes = await apiClient.DownloadLadderBundleAsync(
+            await apiClient.DownloadLadderBundleToFileAsync(
                 bundle,
+                archiveCachePath,
                 new Progress<LadderBundleDownloadProgress>(update => progress?.Report(new LadderBundleProgress(
                     downloadMessage,
                     update.Percentage,
                     FormatDownloadDetails(update)))),
-                cancellationToken,
-                GetArchiveCachePath(normalized, bundle));
+                cancellationToken);
+            var archiveInfo = new FileInfo(archiveCachePath);
+            if (!archiveInfo.Exists
+                || archiveInfo.Length != bundle.ArtifactSizeBytes
+                || !string.Equals(
+                    await Sha256Async(archiveCachePath, cancellationToken),
+                    bundle.ArtifactSha256,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("The downloaded ladder bundle failed its archive SHA-256 check.");
+            }
         }
         else
         {
             progress?.Report(new LadderBundleProgress("Using the verified cached ladder package..."));
         }
-        if (archiveBytes.LongLength != bundle.ArtifactSizeBytes
-            || !string.Equals(
-                Convert.ToHexString(SHA256.HashData(archiveBytes)),
-                bundle.ArtifactSha256,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException("The downloaded ladder bundle failed its archive SHA-256 check.");
-        }
 
         progress?.Report(new LadderBundleProgress("Verifying ladder package signature and contents..."));
-        var downloaded = VerifyArchive(bundle, archiveBytes);
+        var (manifest, manifestBytes) = VerifyArchiveFile(bundle, archiveCachePath);
         progress?.Report(new LadderBundleProgress("Installing ladder package..."));
-        await InstallVerifiedAsync(normalized, bundle, downloaded.Manifest, downloaded.ManifestBytes,
-            (stagingRoot, token) => StageVerifiedFilesAsync(stagingRoot, downloaded, token), cancellationToken);
+        await InstallVerifiedAsync(normalized, bundle, manifest, manifestBytes,
+            (stagingRoot, token) => StageVerifiedFilesAsync(stagingRoot, archiveCachePath, manifest, token), cancellationToken);
         await VerifyInstalledAsync(normalized, bundle, requiredLoader, cancellationToken, loaderType);
     }
 
@@ -597,19 +601,20 @@ public sealed class LadderBundleService(
         return path is not null && File.Exists(path) && new FileInfo(path).Length == bundle.ArtifactSizeBytes;
     }
 
-    private static async Task<byte[]?> ReadCachedArchiveAsync(
-        string installDirectory,
+    private static async Task<bool> HasVerifiedCachedArchiveAsync(
+        string archiveCachePath,
         LadderBundleResponse bundle,
         CancellationToken cancellationToken)
     {
-        var path = GetArchiveCachePath(installDirectory, bundle);
         if (bundle.ArtifactSizeBytes is <= 0 or > MaxBundleBytes
-            || path is null || !File.Exists(path) || new FileInfo(path).Length != bundle.ArtifactSizeBytes)
-            return null;
+            || !File.Exists(archiveCachePath)
+            || new FileInfo(archiveCachePath).Length != bundle.ArtifactSizeBytes)
+            return false;
 
-        var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-        return string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), bundle.ArtifactSha256,
-            StringComparison.OrdinalIgnoreCase) ? bytes : null;
+        return string.Equals(
+            await Sha256Async(archiveCachePath, cancellationToken),
+            bundle.ArtifactSha256,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     private static string FormatBytes(double bytes)
@@ -667,13 +672,30 @@ public sealed class LadderBundleService(
 
     internal static DownloadedLadderBundle VerifyArchive(LadderBundleResponse bundle, byte[] archiveBytes)
     {
-        if (archiveBytes.LongLength > MaxBundleBytes)
+        using var bundleStream = new MemoryStream(archiveBytes, writable: false);
+        var (manifest, manifestBytes) = VerifyArchiveStream(bundle, bundleStream);
+        return new DownloadedLadderBundle(manifest, manifestBytes, archiveBytes);
+    }
+
+    internal static (LadderBundleManifest Manifest, byte[] ManifestBytes) VerifyArchiveFile(
+        LadderBundleResponse bundle,
+        string archivePath)
+    {
+        using var bundleStream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.SequentialScan);
+        return VerifyArchiveStream(bundle, bundleStream);
+    }
+
+    internal static (LadderBundleManifest Manifest, byte[] ManifestBytes) VerifyArchiveStream(
+        LadderBundleResponse bundle,
+        Stream bundleStream)
+    {
+        if (bundleStream.Length > MaxBundleBytes)
         {
-            throw new InvalidDataException("The ladder bundle exceeds the 512 MiB limit.");
+            throw new InvalidDataException("The ladder bundle exceeds the 2 GiB limit.");
         }
 
-        using var bundleStream = new MemoryStream(archiveBytes, writable: false);
-        using var archive = new ZipArchive(bundleStream, ZipArchiveMode.Read);
+        using var archive = new ZipArchive(bundleStream, ZipArchiveMode.Read, leaveOpen: true);
         var manifestEntry = archive.GetEntry("manifest.json")
             ?? throw new InvalidDataException("The ladder bundle does not contain manifest.json.");
         var signatureEntry = archive.GetEntry("manifest.sig")
@@ -720,7 +742,7 @@ public sealed class LadderBundleService(
 
         }
 
-        return new DownloadedLadderBundle(manifest, manifestBytes, archiveBytes);
+        return (manifest, manifestBytes);
     }
 
     /// <summary>
@@ -1450,12 +1472,14 @@ public sealed class LadderBundleService(
 
     private static async Task StageVerifiedFilesAsync(
         string stagingRoot,
-        DownloadedLadderBundle downloaded,
+        string archivePath,
+        LadderBundleManifest manifest,
         CancellationToken cancellationToken)
     {
-        using var bundleStream = new MemoryStream(downloaded.ArchiveBytes, writable: false);
+        await using var bundleStream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var archive = new ZipArchive(bundleStream, ZipArchiveMode.Read);
-        foreach (var file in downloaded.Manifest.Files)
+        foreach (var file in manifest.Files)
         {
             var staged = ResolveUnderRoot(stagingRoot, file.TargetPath);
             Directory.CreateDirectory(Path.GetDirectoryName(staged)!);

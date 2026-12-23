@@ -137,6 +137,81 @@ public sealed class LadderBundleDownloaderTests : IDisposable
         Assert.Equal(Payload, await Download(new Handler { FailAll = true }));
     }
 
+    [Fact]
+    public async Task OversizedPartDeletesStalePartsAndThrowsInvalidData()
+    {
+        Directory.CreateDirectory(_directory);
+        var part0 = Path.Combine(_directory, "0000.part");
+        var part1 = Path.Combine(_directory, "0001.part");
+        var temporary = CachePath + ".partial";
+        await File.WriteAllBytesAsync(part0, new byte[32]);
+        await File.WriteAllBytesAsync(part1, new byte[16]);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => LadderBundleDownloader.AssemblePartsAsync(
+            [part0, part1], [part0, part1], temporary, CachePath, 40, new string('A', 64), CancellationToken.None));
+
+        Assert.False(File.Exists(part0));
+        Assert.False(File.Exists(part1));
+        Assert.False(File.Exists(temporary));
+        Assert.False(File.Exists(CachePath));
+    }
+
+    [Fact]
+    public async Task NonRangeDownloadRefreshesIdleTimeoutWhileDataArrives()
+    {
+        using var client = new HttpClient(new SlowNonRangeHandler(Payload, TimeSpan.FromMilliseconds(150)))
+        {
+            BaseAddress = new Uri("https://api.example.com/"),
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        var downloader = new LadderBundleDownloader(client)
+        {
+            RetryDelay = TimeSpan.Zero,
+            RequestTimeout = TimeSpan.FromMilliseconds(600)
+        };
+
+        await downloader.DownloadToFileAsync("bundle/download", Payload.Length, Hash, CachePath, null, CancellationToken.None);
+
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(CachePath));
+    }
+
+    private sealed class SlowNonRangeHandler(byte[] payload, TimeSpan delayPerChunk) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new PacedStream(payload, delayPerChunk, chunkSize: payload.Length / 6 + 1))
+            };
+            response.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class PacedStream(byte[] payload, TimeSpan delayPerChunk, int chunkSize) : Stream
+    {
+        private int _offset;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (_offset >= payload.Length) return 0;
+            await Task.Delay(delayPerChunk, token);
+            var count = Math.Min(Math.Min(chunkSize, buffer.Length), payload.Length - _offset);
+            payload.AsMemory(_offset, count).CopyTo(buffer);
+            _offset += count;
+            return count;
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class Handler : HttpMessageHandler
     {
         public bool BreakFirstChunk, FailAll, TimeoutOnce, IgnoreChunkRange, BadContentRange, NoRanges, BadSize, ExpireCdnUrl;

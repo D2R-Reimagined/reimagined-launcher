@@ -196,6 +196,17 @@ public sealed partial class ReimaginedApiHttpClient
         }
     }
 
+    public async Task DownloadLadderBundleToFileAsync(
+        LadderBundleResponse bundle,
+        string cachePath,
+        IProgress<LadderBundleDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var accessToken = AccessTokenProvider is null ? null : await AccessTokenProvider(cancellationToken);
+        await new LadderBundleDownloader(_httpClient, accessToken).DownloadToFileAsync(bundle.DownloadPath,
+            bundle.ArtifactSizeBytes, bundle.ArtifactSha256, cachePath, progress, cancellationToken);
+    }
+
     /// <summary>The bundle's signed manifest, byte for byte; the caller verifies it.</summary>
     public async Task<byte[]> GetLadderBundleManifestAsync(
         LadderBundleResponse bundle,

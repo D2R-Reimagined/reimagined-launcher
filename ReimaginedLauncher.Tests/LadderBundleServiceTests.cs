@@ -46,6 +46,73 @@ public sealed class LadderBundleServiceTests : IDisposable
     }
 
     [Fact]
+    public void BundleSizeCapAllowsUpToTwoGiBAndStreamsVerification()
+    {
+        const long twoGiB = 2L * 1024 * 1024 * 1024;
+        Assert.Equal(twoGiB, LadderBundleService.MaxBundleBytes);
+        Assert.Equal(twoGiB, LadderBundleDownloader.MaxBundleBytes);
+
+        var fixture = CreateBundle(("maps", "d2rl-maps.dll", "map-code"u8.ToArray()));
+        var archivePath = Path.Combine(_installDirectory, "signed-bundle.zip");
+        File.WriteAllBytes(archivePath, fixture.Archive);
+
+        var (manifest, _) = LadderBundleService.VerifyArchiveFile(fixture.Descriptor, archivePath);
+        Assert.Equal(fixture.Descriptor.Id, manifest.BundleId);
+
+        using var oversized = new FakeLengthStream(twoGiB + 1);
+        var exception = Assert.Throws<InvalidDataException>(
+            () => LadderBundleService.VerifyArchiveStream(fixture.Descriptor, oversized));
+        Assert.Contains("2 GiB limit", exception.Message);
+    }
+
+    [Fact]
+    public async Task DownloaderAcceptsBundlesAboveOld512MiBCapAndRejectsAboveTwoGiB()
+    {
+        const long overOldCap = 512L * 1024 * 1024 + 1;
+        const long overNewCap = 2L * 1024 * 1024 * 1024 + 1;
+        var hash = new string('A', 64);
+        var cachePath = Path.Combine(_installDirectory, "large-bundle.zip");
+        var probeHit = false;
+        using var client = new HttpClient(new CallbackHandler(_ =>
+        {
+            probeHit = true;
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }))
+        {
+            BaseAddress = new Uri("https://api.example.com/")
+        };
+        var downloader = new LadderBundleDownloader(client) { RetryDelay = TimeSpan.Zero };
+
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => downloader.DownloadToFileAsync("bundle/download", overNewCap, hash, cachePath, null, CancellationToken.None));
+        Assert.False(probeHit);
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => downloader.DownloadToFileAsync("bundle/download", overOldCap, hash, cachePath, null, CancellationToken.None));
+        Assert.True(probeHit);
+    }
+
+    private sealed class FakeLengthStream(long length) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get; set; }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class CallbackHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(respond(request));
+    }
+
+    [Fact]
     public async Task FailureAfterDownloadReusesCachedPackageWithANewService()
     {
         var fixture = CreateBundle(("maps", "d2rl-maps.dll", "map-code"u8.ToArray()));
