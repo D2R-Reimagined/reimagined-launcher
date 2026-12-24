@@ -21,6 +21,7 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
     }
 
+    internal const long MaxBundleBytes = 2L * 1024 * 1024 * 1024;
     internal const int ChunkBytes = 8 * 1024 * 1024;
     internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromMinutes(5);
     internal TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
@@ -29,7 +30,16 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
     internal async Task<byte[]> DownloadAsync(string downloadPath, long size, string sha256, string cachePath,
         IProgress<LadderBundleDownloadProgress>? progress, CancellationToken token)
     {
-        if (size is <= 0 or > 512L * 1024 * 1024 || sha256.Length != 64 || sha256.Any(c => !Uri.IsHexDigit(c)))
+        await DownloadToFileAsync(downloadPath, size, sha256, cachePath, progress, token);
+        if (size > Array.MaxLength)
+            throw new InvalidDataException("The ladder bundle is too large to load into memory.");
+        return await File.ReadAllBytesAsync(cachePath, token);
+    }
+
+    internal async Task DownloadToFileAsync(string downloadPath, long size, string sha256, string cachePath,
+        IProgress<LadderBundleDownloadProgress>? progress, CancellationToken token)
+    {
+        if (size is <= 0 or > MaxBundleBytes || sha256.Length != 64 || sha256.Any(c => !Uri.IsHexDigit(c)))
             throw new InvalidDataException("The ladder bundle has an invalid download size or hash.");
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
@@ -38,11 +48,8 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
         // The lock covers both partial files and atomic promotion to the archive.
         await using var cacheLock = new FileStream(Path.Combine(partsDirectory, "download.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
-        if (File.Exists(cachePath) && new FileInfo(cachePath).Length == size)
-        {
-            var cached = await File.ReadAllBytesAsync(cachePath, token);
-            if (Matches(cached, sha256)) return cached;
-        }
+        if (File.Exists(cachePath) && new FileInfo(cachePath).Length == size && await MatchesFileAsync(cachePath, sha256, token))
+            return;
 
         var watch = Stopwatch.StartNew();
         long received = 0;
@@ -126,12 +133,14 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
                 // A server ignoring Range cannot resume; consume this response instead of probing twice.
                 await using var output = new FileStream(wholePath, FileMode.Create, FileAccess.Write, FileShare.None);
                 await using var input = await probe.Content.ReadAsStreamAsync(timeout.Token);
+                timeout.CancelAfter(RequestTimeout);
                 var buffer = new byte[81920];
                 int read;
                 while ((read = await input.ReadAsync(buffer, timeout.Token)) != 0)
                 {
                     if (output.Length + read > size) throw new InvalidDataException("The ladder bundle exceeded its approved size.");
                     await output.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
+                    timeout.CancelAfter(RequestTimeout);
                     received += read;
                     Report();
                 }
@@ -141,31 +150,63 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
         }
 
         token.ThrowIfCancellationRequested();
-        var payload = new byte[size];
-        var position = 0;
-        foreach (var path in assemblyPaths)
-        {
-            await using var part = File.OpenRead(path);
-            await part.ReadExactlyAsync(payload.AsMemory(position, checked((int)part.Length)), token);
-            position += (int)part.Length;
-        }
-        if (position != size || !Matches(payload, sha256))
-        {
-            foreach (var path in paths.Append(wholePath)) File.Delete(path);
-            throw new InvalidDataException("The downloaded ladder bundle failed its archive SHA-256 check. Retry to download a fresh copy.");
-        }
-
-        var temporary = cachePath + ".partial";
-        try
-        {
-            await File.WriteAllBytesAsync(temporary, payload, token);
-            File.Move(temporary, cachePath, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-        foreach (var path in paths.Append(wholePath)) File.Delete(path);
+        await AssemblePartsAsync(assemblyPaths, paths.Append(wholePath), cachePath + ".partial", cachePath, size, sha256, token);
         received = size;
         Report();
-        return payload;
+    }
+
+    internal static async Task AssemblePartsAsync(
+        IEnumerable<string> assemblyPaths,
+        IEnumerable<string> cleanupPaths,
+        string temporary,
+        string cachePath,
+        long size,
+        string sha256,
+        CancellationToken token)
+    {
+        try
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long assembled = 0;
+            var exceeded = false;
+            await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
+                             81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                var buffer = new byte[81920];
+                foreach (var path in assemblyPaths)
+                {
+                    await using var part = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                        81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    int read;
+                    while ((read = await part.ReadAsync(buffer, token)) > 0)
+                    {
+                        assembled += read;
+                        if (assembled > size)
+                        {
+                            exceeded = true;
+                            break;
+                        }
+                        hash.AppendData(buffer, 0, read);
+                        await output.WriteAsync(buffer.AsMemory(0, read), token);
+                    }
+                    if (exceeded) break;
+                }
+                if (!exceeded) await output.FlushAsync(token);
+            }
+
+            if (exceeded || assembled != size || !string.Equals(Convert.ToHexString(hash.GetHashAndReset()), sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var stalePath in cleanupPaths) File.Delete(stalePath);
+                throw new InvalidDataException("The downloaded ladder bundle failed its archive SHA-256 check. Retry to download a fresh copy.");
+            }
+
+            File.Move(temporary, cachePath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+        foreach (var stalePath in cleanupPaths) File.Delete(stalePath);
     }
 
     private async Task DownloadPartAsync(Uri source, Uri refreshSource, string path, long start, long end, long total,
@@ -212,8 +253,13 @@ internal sealed class LadderBundleDownloader(HttpClient client, string? accessTo
         token.ThrowIfCancellationRequested();
     }
 
-    private static bool Matches(byte[] payload, string hash) =>
-        string.Equals(Convert.ToHexString(SHA256.HashData(payload)), hash, StringComparison.OrdinalIgnoreCase);
+    private static async Task<bool> MatchesFileAsync(string path, string hash, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(stream, token)), hash,
+            StringComparison.OrdinalIgnoreCase);
+    }
 
     private static void ValidateRange(HttpResponseMessage response, long start, long end, long total)
     {
