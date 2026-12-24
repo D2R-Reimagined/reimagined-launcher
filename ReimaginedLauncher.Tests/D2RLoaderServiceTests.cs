@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Security.Cryptography;
+using ReimaginedLauncher.HttpClients.Models;
 using ReimaginedLauncher.Utilities;
 using Xunit;
 
@@ -172,6 +173,44 @@ public sealed class D2RLoaderServiceTests : IDisposable
         var updatedLegacy = File.ReadAllText(Path.Combine(_installDirectory, "d2rloader", "config", "d2rloader.toml"));
         Assert.Contains("[d2rloader]", updatedLegacy);
         Assert.Contains("default_mod = \"ReimaginedLadder\"", updatedLegacy);
+    }
+
+    [Fact]
+    public async Task ReimaginedLoaderSetDefaultModAndRlOnlyPackageWritesSkipD2RLoaderFolder()
+    {
+        D2RLoaderService.SetDefaultMod(_installDirectory, LaunchExperience.Ladder, LadderLoaderType.ReimaginedLoader);
+
+        var rlToml = File.ReadAllText(Path.Combine(_installDirectory, "rl", "config", "rl.toml"));
+        Assert.Contains("[rl]", rlToml);
+        Assert.Contains("default_mod = \"ReimaginedLadder\"", rlToml);
+        Assert.False(File.Exists(Path.Combine(_installDirectory, "d2rloader", "config", "d2rloader.toml")));
+
+        // Legacy plugin DLL in d2rloader/plugins + legacy config in d2rloader/config:
+        // rlOnly writes strictly to rl/config/ while seeding read-only from d2rloader/config/.
+        var legacyDll = CreatePath("mods", "ReimaginedLadder", "d2rloader", "plugins", "d2rl-async-trade.dll");
+        File.WriteAllBytes(legacyDll, [0x4D, 0x5A]);
+        var legacyCfg = CreatePath("mods", "ReimaginedLadder", "d2rloader", "config", "async-trade.toml");
+        File.WriteAllText(legacyCfg, "custom_flag = true\nladder_id = \"old\"\n");
+
+        var package = new D2RLoaderPluginPackage(
+            "async-trade",
+            "d2rl-async-trade.dll",
+            "# header\n",
+            modName: ModInstallationPaths.LadderModName);
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["api_base_url"] = "\"https://api.example\"",
+            ["ladder_id"] = "\"new-ladder\""
+        };
+        Assert.True(await package.WriteAsync(_installDirectory, values, requireInstalled: true, CancellationToken.None, rlOnly: true));
+
+        var rlCfg = File.ReadAllText(Path.Combine(_installDirectory, "mods", "ReimaginedLadder", "rl", "config", "async-trade.toml"));
+        Assert.Contains("custom_flag = true", rlCfg);
+        Assert.Contains("ladder_id = \"new-ladder\"", rlCfg);
+        Assert.Contains("api_base_url = \"https://api.example\"", rlCfg);
+
+        // Legacy d2rloader/config file was not mutated.
+        Assert.Equal("custom_flag = true\nladder_id = \"old\"\n", File.ReadAllText(legacyCfg));
     }
 
     [Fact]

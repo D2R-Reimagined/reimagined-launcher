@@ -3056,8 +3056,10 @@ public partial class LaunchView : UserControl
             }
 
             var gameToken = _launchGameToken?.AccessToken;
+            var rlOnly = profile.LaunchExperience == LaunchExperience.Ladder
+                         && activeLoaderType == LadderLoaderType.ReimaginedLoader;
 
-            if (!await PrepareServerSavesAsync(profile))
+            if (!await PrepareServerSavesAsync(profile, rlOnly))
             {
                 SetLaunchStatus($"{actionName} preparation failed.");
                 return;
@@ -3067,17 +3069,17 @@ public partial class LaunchView : UserControl
             // ladder feature: PrepareServerSavesAsync turns everything off for a
             // non-ladder launch, which is right for the save plugin and the
             // Discord relay and wrong for a chat room the whole community uses.
-            await ConfigureGlobalChatAsync(profile, gameToken);
+            await ConfigureGlobalChatAsync(profile, gameToken, rlOnly);
 
             // Outside PrepareServerSavesAsync for the same reason as global chat:
             // that turns everything off for a non-ladder launch.
-            await ConfigureHardcoreDeathsAsync(profile, gameToken);
-            await ConfigureTradeNotificationsAsync(profile, gameToken);
-            await ConfigureTradePriceCheckAsync(profile, gameToken);
-            await ConfigureAsyncTradeAsync(profile, gameToken);
-            await ConfigureReimaginedFeedbackAsync(profile, gameToken);
-            await ConfigureAnnouncementsAsync(profile, gameToken);
-            await ConfigureSupporterPortalsAsync(profile, gameToken);
+            await ConfigureHardcoreDeathsAsync(profile, gameToken, rlOnly);
+            await ConfigureTradeNotificationsAsync(profile, gameToken, rlOnly);
+            await ConfigureTradePriceCheckAsync(profile, gameToken, rlOnly);
+            await ConfigureAsyncTradeAsync(profile, gameToken, rlOnly);
+            await ConfigureReimaginedFeedbackAsync(profile, gameToken, rlOnly);
+            await ConfigureAnnouncementsAsync(profile, gameToken, rlOnly);
+            await ConfigureSupporterPortalsAsync(profile, gameToken, rlOnly);
             if (profile.LaunchExperience == LaunchExperience.Ladder)
             {
                 await LobbyBridgeConfigService.ConfigureForLadderAsync(profile.InstallDirectory, activeLoaderType);
@@ -3328,11 +3330,11 @@ public partial class LaunchView : UserControl
         }
     }
 
-    private async Task ConfigureAnnouncementsAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureAnnouncementsAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await AnnouncementsConfigService.DisableAsync(profile.InstallDirectory);
+            await AnnouncementsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!AnnouncementsConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!AnnouncementsConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
@@ -3344,7 +3346,7 @@ public partial class LaunchView : UserControl
             var token = gameToken;
             var settings = new AnnouncementsLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), token, profile.SelectedLadderId?.ToString());
-            if (!await AnnouncementsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await AnnouncementsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("announcements: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"announcements configured for {profile.LaunchExperience} at {settings.ApiBaseUrl}.");
@@ -3355,11 +3357,11 @@ public partial class LaunchView : UserControl
         }
     }
 
-    private async Task ConfigureTradeNotificationsAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureTradeNotificationsAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await TradeNotificationsConfigService.DisableAsync(profile.InstallDirectory);
+            await TradeNotificationsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!TradeNotificationsConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!TradeNotificationsConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
@@ -3376,7 +3378,7 @@ public partial class LaunchView : UserControl
             }
             var settings = new TradeNotificationsLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), token);
-            if (!await TradeNotificationsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await TradeNotificationsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("trade-notifications: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"trade-notifications configured for {profile.LaunchExperience} at {settings.ApiBaseUrl}.");
@@ -3389,11 +3391,11 @@ public partial class LaunchView : UserControl
 
     // Market search is anonymous on the API, so a launch with nobody signed in
     // still configures the plugin - with an empty token rather than none at all.
-    private async Task ConfigureTradePriceCheckAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureTradePriceCheckAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await TradePriceCheckConfigService.DisableAsync(profile.InstallDirectory);
+            await TradePriceCheckConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!TradePriceCheckConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!TradePriceCheckConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
@@ -3407,7 +3409,7 @@ public partial class LaunchView : UserControl
                 LaunchDiagnostics.Log("trade-price-check: no signed-in account; market searches will be anonymous.");
             var settings = new TradePriceCheckLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), token, profile.SelectedLadderId?.ToString());
-            if (!await TradePriceCheckConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await TradePriceCheckConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("trade-price-check: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"trade-price-check configured for {profile.LaunchExperience} at {settings.ApiBaseUrl}.");
@@ -3418,11 +3420,11 @@ public partial class LaunchView : UserControl
         }
     }
 
-    private async Task ConfigureAsyncTradeAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureAsyncTradeAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await AsyncTradeConfigService.DisableAsync(profile.InstallDirectory);
+            await AsyncTradeConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!AsyncTradeConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!AsyncTradeConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience)) return;
             if (string.IsNullOrWhiteSpace(gameToken))
@@ -3438,7 +3440,7 @@ public partial class LaunchView : UserControl
             }
             var settings = new AsyncTradeLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), ladderId);
-            if (!await AsyncTradeConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await AsyncTradeConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("async-trade: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"async-trade configured for {profile.LaunchExperience} at {settings.ApiBaseUrl} (ladder {ladderId}).");
@@ -3451,11 +3453,11 @@ public partial class LaunchView : UserControl
 
     // The API only takes feedback from signed-in accounts, so the plugin gets
     // the same launcher token as the other online plugins, or stays disabled.
-    private async Task ConfigureReimaginedFeedbackAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureReimaginedFeedbackAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await ReimaginedFeedbackConfigService.DisableAsync(profile.InstallDirectory);
+            await ReimaginedFeedbackConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!ReimaginedFeedbackConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!ReimaginedFeedbackConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
@@ -3472,7 +3474,7 @@ public partial class LaunchView : UserControl
             }
             var settings = new ReimaginedFeedbackLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), token);
-            if (!await ReimaginedFeedbackConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await ReimaginedFeedbackConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("reimagined-feedback: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"reimagined-feedback configured for {profile.LaunchExperience} at {settings.ApiBaseUrl}.");
@@ -3483,11 +3485,11 @@ public partial class LaunchView : UserControl
         }
     }
 
-    private async Task ConfigureSupporterPortalsAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureSupporterPortalsAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
-            await SupporterPortalsConfigService.DisableAsync(profile.InstallDirectory);
+            await SupporterPortalsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
             if (!SupporterPortalsConfigService.IsEligible(profile.Type, profile.LaunchExperience)) return;
             if (!SupporterPortalsConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
@@ -3504,7 +3506,7 @@ public partial class LaunchView : UserControl
             }
             var settings = new SupporterPortalsLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority), token);
-            if (!await SupporterPortalsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await SupporterPortalsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
                 LaunchDiagnostics.Log("supporter-portals: configuration could not be written.");
             else
                 LaunchDiagnostics.Log($"supporter-portals configured for {profile.LaunchExperience} at {settings.ApiBaseUrl}.");
@@ -3530,13 +3532,13 @@ public partial class LaunchView : UserControl
     /// and treats "no token" as an ordinary off switch rather than a failure:
     /// playing offline without an account is a supported thing to do.
     /// </remarks>
-    private async Task ConfigureGlobalChatAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureGlobalChatAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
             if (!GlobalChatConfigService.IsEligible(profile.Type, profile.LaunchExperience))
             {
-                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory);
+                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 return;
             }
 
@@ -3545,7 +3547,7 @@ public partial class LaunchView : UserControl
             {
                 // Clearing rather than leaving the last launch's token behind:
                 // a signed-out session must not keep talking under that name.
-                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory);
+                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 LaunchDiagnostics.Log("global-chat: no signed-in account; global chat is off for this launch.");
                 return;
             }
@@ -3560,7 +3562,7 @@ public partial class LaunchView : UserControl
             {
                 // Clear any config a previous install left behind, so a token
                 // does not sit in a file for a plugin that is no longer there.
-                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory);
+                await GlobalChatConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 LaunchDiagnostics.Log("global-chat is not installed; this launch has no global chat.");
                 return;
             }
@@ -3568,7 +3570,7 @@ public partial class LaunchView : UserControl
             var settings = new GlobalChatLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority),
                 accessToken);
-            if (!await GlobalChatConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await GlobalChatConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
             {
                 LaunchDiagnostics.Log("global-chat: the plugin configuration could not be written; global chat is off for this launch.");
                 return;
@@ -3591,13 +3593,13 @@ public partial class LaunchView : UserControl
     /// token, treats "no token" as an ordinary off switch, and never blocks the
     /// launch.
     /// </remarks>
-    private async Task ConfigureHardcoreDeathsAsync(InstallationProfile profile, string? gameToken)
+    private async Task ConfigureHardcoreDeathsAsync(InstallationProfile profile, string? gameToken, bool rlOnly = false)
     {
         try
         {
             if (!HardcoreDeathsConfigService.IsEligible(profile.Type, profile.LaunchExperience))
             {
-                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory);
+                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 return;
             }
 
@@ -3605,7 +3607,7 @@ public partial class LaunchView : UserControl
             if (string.IsNullOrWhiteSpace(accessToken))
             {
                 // A signed-out session must not keep the previous account's token.
-                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory);
+                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 LaunchDiagnostics.Log("hardcore-deaths: no signed-in account; death announcements are off for this launch.");
                 return;
             }
@@ -3614,7 +3616,7 @@ public partial class LaunchView : UserControl
             // ordinary outcome rather than a failure.
             if (!HardcoreDeathsConfigService.IsPluginInstalled(profile.InstallDirectory, profile.LaunchExperience))
             {
-                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory);
+                await HardcoreDeathsConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 LaunchDiagnostics.Log("hardcore-deaths is not installed; this launch has no death announcements.");
                 return;
             }
@@ -3622,7 +3624,7 @@ public partial class LaunchView : UserControl
             var settings = new HardcoreDeathsLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority),
                 accessToken);
-            if (!await HardcoreDeathsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience))
+            if (!await HardcoreDeathsConfigService.EnableAsync(profile.InstallDirectory, settings, profile.LaunchExperience, rlOnly: rlOnly))
             {
                 LaunchDiagnostics.Log("hardcore-deaths: the plugin configuration could not be written; death announcements are off for this launch.");
                 return;
@@ -3842,7 +3844,7 @@ public partial class LaunchView : UserControl
     /// it off for every other launch. A stale token left enabled would keep
     /// hiding the player's own characters outside the ladder.
     /// </summary>
-    private async Task<bool> PrepareServerSavesAsync(InstallationProfile profile)
+    private async Task<bool> PrepareServerSavesAsync(InstallationProfile profile, bool rlOnly = false)
     {
         _preparedServerSaves = null;
         _hasServerSaveStatus = false;
@@ -3854,7 +3856,7 @@ public partial class LaunchView : UserControl
         {
             if (!isLadderLaunch)
             {
-                await ServerSavesConfigService.DisableAsync(profile.InstallDirectory);
+                await ServerSavesConfigService.DisableAsync(profile.InstallDirectory, rlOnly: rlOnly);
                 await ChatRelayConfigService.DisableAsync(profile.InstallDirectory);
 
                 return await RestoreNonLadderSaveDirectoryAsync(profile);
@@ -3920,7 +3922,7 @@ public partial class LaunchView : UserControl
                 statusSessionId,
                 lobbyPreference.RegionIds,
                 lobbyPreference.ServerId);
-            if (!await ServerSavesConfigService.EnableAsync(profile.InstallDirectory, settings))
+            if (!await ServerSavesConfigService.EnableAsync(profile.InstallDirectory, settings, rlOnly: rlOnly))
             {
                 const string message = "The server-saves plugin configuration could not be written.";
                 LaunchDiagnostics.Log($"Ladder launch blocked: {message}");

@@ -27,6 +27,34 @@ public static class LobbyBridgeConfigService
         var modRoot = ModInstallationPaths.LadderModRoot(installDirectory);
         var mode = loaderType == LadderLoaderType.ReimaginedLoader ? "battlenet" : "d2rloader";
         var updatedAny = false;
+        if (loaderType == LadderLoaderType.ReimaginedLoader)
+        {
+            var rlPluginPath = Path.Combine(modRoot, "rl", "plugins", NativePluginFileName);
+            var rlConfigPath = Path.Combine(modRoot, "rl", "config", ConfigFileName);
+            var legacyPluginPath = Path.Combine(modRoot, "d2rloader", "plugins", PluginFileName);
+            var legacyConfigPath = Path.Combine(modRoot, "d2rloader", "config", ConfigFileName);
+            if (File.Exists(rlPluginPath) || File.Exists(rlConfigPath) ||
+                File.Exists(legacyPluginPath) || File.Exists(legacyConfigPath))
+            {
+                var original = File.Exists(rlConfigPath)
+                    ? await File.ReadAllTextAsync(rlConfigPath, cancellationToken)
+                    : null;
+                var seed = original ?? (File.Exists(legacyConfigPath)
+                    ? await File.ReadAllTextAsync(legacyConfigPath, cancellationToken)
+                    : null);
+                var updated = LocalD2rdsRigService.WithLobbyMode(seed, mode);
+                if (!string.Equals(original, updated, StringComparison.Ordinal))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(rlConfigPath)!);
+                    await File.WriteAllTextAsync(rlConfigPath, updated, new UTF8Encoding(false), cancellationToken);
+                }
+                updatedAny = true;
+            }
+            if (updatedAny)
+                LaunchDiagnostics.Log($"lobby-bridge configured for {loaderType} (lobby_mode = \"{mode}\").");
+            return;
+        }
+
         foreach (var (loaderFolder, fileName) in new[] { ("d2rloader", PluginFileName), ("rl", NativePluginFileName) })
         {
             var pluginPath = Path.Combine(modRoot, loaderFolder, "plugins", fileName);

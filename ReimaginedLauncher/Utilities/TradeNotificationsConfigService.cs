@@ -45,7 +45,8 @@ public static class TradeNotificationsConfigService
         string? installDirectory,
         TradeNotificationsLaunchSettings settings,
         LaunchExperience experience,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool rlOnly = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (string.IsNullOrWhiteSpace(settings.ApiBaseUrl) || string.IsNullOrWhiteSpace(settings.AccessToken))
@@ -61,11 +62,12 @@ public static class TradeNotificationsConfigService
             ["access_token"] = D2RLoaderPluginPackage.BlankSecret
         };
 
-        return await PackageFor(experience).WriteAsync(installDirectory, values, requireInstalled: true, cancellationToken);
+        return await PackageFor(experience).WriteAsync(installDirectory, values, requireInstalled: true, cancellationToken, rlOnly);
     }
     public static async Task<bool> DisableAsync(
         string? installDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool rlOnly = false)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -73,8 +75,8 @@ public static class TradeNotificationsConfigService
             ["access_token"] = D2RLoaderPluginPackage.BlankSecret
         };
 
-        var normalDisabled = await NormalPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken);
-        var ladderDisabled = await LadderPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken);
+        var normalDisabled = await NormalPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken, rlOnly);
+        var ladderDisabled = await LadderPackage.WriteAsync(installDirectory, values, requireInstalled: false, cancellationToken, rlOnly);
         return normalDisabled && ladderDisabled;
     }
 }

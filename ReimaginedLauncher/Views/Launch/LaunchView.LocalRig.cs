@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using ReimaginedLauncher.HttpClients.Models;
 using ReimaginedLauncher.Utilities;
 
 namespace ReimaginedLauncher.Views.Launch;
@@ -168,20 +169,24 @@ public partial class LaunchView
             var cosmeticSnapshot = await _apiHttpClient.GetCosmeticSnapshotAsync(gameToken.AccessToken);
 
             SetLocalRigStatus("Mirroring mods\\Reimagined into mods\\ReimaginedLadder...");
+            var rlOnly = loader == LocalRigLoader.ReimaginedLoader;
             var removeDisableDebug = MainWindow.Settings.LocalRigRemoveDisableDebug;
             var mirror = await Task.Run(() => LocalD2rdsRigService.Mirror(install!, removeDisableDebug,
                 cosmeticSnapshot: loader == LocalRigLoader.ReimaginedLoader && _apiHttpClient.BaseAddress.IsLoopback
                     ? cosmeticSnapshot : null));
             LaunchDiagnostics.Log($"local d2rds rig: mirror copied {mirror.Copied}, kept {mirror.Unchanged}, removed {mirror.Removed} file(s).");
-            if (!await ServerSavesConfigService.DisableAsync(install))
+            if (!await ServerSavesConfigService.DisableAsync(install, rlOnly: rlOnly))
                 throw new InvalidOperationException("server-saves.toml could not be reset before the server starts.");
-            LocalD2rdsRigService.WriteServerConfig(install!, apiBase, battleNetJoins: loader == LocalRigLoader.ReimaginedLoader);
+            LocalD2rdsRigService.WriteServerConfig(install!, apiBase, battleNetJoins: rlOnly);
             LocalD2rdsRigService.WriteServerSecret(install!, session.ServerKey);
             // D2RLoader's log carries the environment fingerprint its game browser
             // lists by; a Reimagined Loader server is joined through the Battle.net lobby.
-            if (loader != LocalRigLoader.ReimaginedLoader)
+            if (!rlOnly)
                 D2RLoaderService.EnableExtensionDetailLogs(install!);
-            D2RLoaderService.SetDefaultMod(install!, LaunchExperience.Ladder);
+            D2RLoaderService.SetDefaultMod(
+                install!,
+                LaunchExperience.Ladder,
+                rlOnly ? LadderLoaderType.ReimaginedLoader : LadderLoaderType.D2RLoader);
 
             var saves = await LadderSaveDirectoryService.PrepareAsync(install, session.LadderId, session.LadderName);
             if (saves.DirectoryPath is null)
@@ -194,7 +199,9 @@ public partial class LaunchView
             while (!await LocalD2rdsRigService.IsServerUpAsync(http))
             {
                 if (DateTime.UtcNow > serverDeadline)
-                    throw new TimeoutException("The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\d2rloader\\logs\\d2rds.log.");
+                    throw new TimeoutException(rlOnly
+                        ? "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\rl\\logs\\d2rds.log."
+                        : "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\d2rloader\\logs\\d2rds.log.");
                 await Task.Delay(1000);
             }
             _localRigServer = LocalD2rdsRigService.GameProcessIds();
@@ -203,21 +210,21 @@ public partial class LaunchView
             SetLocalRigStatus("Server up; starting the game...");
             var statusSessionId = Guid.NewGuid().ToString("N");
             if (!await ServerSavesConfigService.EnableAsync(install, new ServerSavesLaunchSettings(
-                    apiBase, gameToken.AccessToken, session.LadderId, session.LaunchTicket, statusSessionId)))
+                    apiBase, gameToken.AccessToken, session.LadderId, session.LaunchTicket, statusSessionId), rlOnly: rlOnly))
                 throw new InvalidOperationException("The server-saves configuration could not be written.");
             // Every plugin that talks to the API talks to this one, as on a ladder
             // launch (2026-10-25: without this, chat, portals and cosmetics sent
             // the local token to production and logged "login expired").
             var rigProfile = LocalRigProfile(profile, session.LadderId);
-            await ConfigureGlobalChatAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureHardcoreDeathsAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureTradeNotificationsAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureTradePriceCheckAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureAsyncTradeAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureReimaginedFeedbackAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureAnnouncementsAsync(rigProfile, gameToken.AccessToken);
-            await ConfigureSupporterPortalsAsync(rigProfile, gameToken.AccessToken);
-            var configs = new Dictionary<string, string?>(await LocalD2rdsRigService.PointAtApiAsync(install!, apiBase),
+            await ConfigureGlobalChatAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureHardcoreDeathsAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureTradeNotificationsAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureTradePriceCheckAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureAsyncTradeAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureReimaginedFeedbackAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureAnnouncementsAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            await ConfigureSupporterPortalsAsync(rigProfile, gameToken.AccessToken, rlOnly);
+            var configs = new Dictionary<string, string?>(await LocalD2rdsRigService.PointAtApiAsync(install!, apiBase, rlOnly),
                 StringComparer.OrdinalIgnoreCase);
             if (loader == LocalRigLoader.ReimaginedLoader)
             {

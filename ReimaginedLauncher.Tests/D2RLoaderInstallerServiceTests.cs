@@ -290,15 +290,17 @@ public sealed class D2RLoaderInstallerServiceTests : IDisposable
     {
         var installDirectory = CreateInstallDirectory();
         var pluginsDir = Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, "d2rloader", "plugins");
-        var configPath = Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName);
+        var legacyConfigPath = Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, "d2rloader", "config", LobbyBridgeConfigService.ConfigFileName);
+        var rlConfigPath = Path.Combine(installDirectory, "mods", ModInstallationPaths.LadderModName, "rl", "config", LobbyBridgeConfigService.ConfigFileName);
         Directory.CreateDirectory(pluginsDir);
         File.WriteAllText(Path.Combine(pluginsDir, LobbyBridgeConfigService.PluginFileName), "dll");
 
         await LobbyBridgeConfigService.ConfigureForLadderAsync(installDirectory, LadderLoaderType.ReimaginedLoader);
-        Assert.Contains("lobby_mode = \"battlenet\"", File.ReadAllText(configPath));
+        Assert.Contains("lobby_mode = \"battlenet\"", File.ReadAllText(rlConfigPath));
+        Assert.False(File.Exists(legacyConfigPath));
 
         await LobbyBridgeConfigService.ConfigureForLadderAsync(installDirectory, LadderLoaderType.D2RLoader);
-        var updated = File.ReadAllText(configPath);
+        var updated = File.ReadAllText(legacyConfigPath);
         Assert.Contains("lobby_mode = \"d2rloader\"", updated);
         Assert.DoesNotContain("lobby_mode = \"battlenet\"", updated);
     }
