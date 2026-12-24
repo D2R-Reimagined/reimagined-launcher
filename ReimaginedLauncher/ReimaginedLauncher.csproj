@@ -3,7 +3,7 @@
         <OutputType>WinExe</OutputType>
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
-        <Version>0.20.3</Version>
+        <Version>0.20.4</Version>
         <VelopackVersion>1.2.161</VelopackVersion>
         <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
         <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -98,6 +98,7 @@
     </Target>
 
 </Project>
+
 
 
 
