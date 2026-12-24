@@ -19,8 +19,9 @@
     <PropertyGroup Condition="'$(Configuration)' == 'Production'">
         <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
         <SelfContained>true</SelfContained>
-        <PublishSingleFile>true</PublishSingleFile>
-        <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+        <!-- The Windows single-file host embeds mscordaccore.dll, which vpk copies into its launcher stub. -->
+        <PublishSingleFile Condition="'$(RuntimeIdentifier)' != 'win-x64'">true</PublishSingleFile>
+        <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
         <PublishTrimmed>false</PublishTrimmed>
         <DebugType>none</DebugType>
         <DebugSymbols>false</DebugSymbols>
@@ -76,6 +77,25 @@
          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
        </None>
      </ItemGroup>
+
+    <Target Name="RemoveWindowsDebuggerAssets"
+            AfterTargets="ResolveRuntimePackAssets"
+            Condition="'$(Configuration)' == 'Production' and '$(RuntimeIdentifier)' == 'win-x64'">
+        <ItemGroup>
+            <_WindowsDebuggerAsset Include="@(RuntimePackAsset)"
+                                   Condition="'%(Filename)' == 'createdump' or '%(Filename)' == 'mscordbi' or '%(Filename)' == 'Microsoft.DiaSymReader.Native.amd64' or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore'))" />
+            <RuntimePackAsset Remove="@(_WindowsDebuggerAsset)" />
+            <ReferenceCopyLocalPaths Remove="@(_WindowsDebuggerAsset)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="RemoveWindowsPublishSymbols"
+            AfterTargets="ComputeResolvedFilesToPublishList"
+            Condition="'$(Configuration)' == 'Production' and '$(RuntimeIdentifier)' == 'win-x64'">
+        <ItemGroup>
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+        </ItemGroup>
+    </Target>
 
 </Project>
 
