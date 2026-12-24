@@ -36,14 +36,6 @@ function Test-ManagedSigningTarget {
         $FileName -ilike '*_ExecutionStub.exe'
 }
 
-$manifest = [ordered]@{}
-if (Test-Path -LiteralPath $manifestPath) {
-    $existing = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    foreach ($prop in $existing.PSObject.Properties) {
-        $manifest[$prop.Name] = [string]$prop.Value
-    }
-}
-
 $targets = [System.Collections.Generic.List[string]]::new()
 foreach ($file in $Files) {
     if ([string]::IsNullOrWhiteSpace($file)) {
@@ -62,6 +54,27 @@ foreach ($file in $Files) {
     }
 
     $targets.Add($file)
+}
+
+if ($targets.Count -eq 0) {
+    exit 0
+}
+
+# vpk runs this hook in parallel; the lock keeps concurrent manifest updates from being lost.
+$manifestLock = [System.Threading.Mutex]::new($false, 'ReimaginedLauncherSignPathHook')
+try {
+    [void]$manifestLock.WaitOne()
+}
+catch [System.Threading.AbandonedMutexException] {
+    # The previous hook process exited while holding the lock, which still grants ownership.
+}
+
+$manifest = [ordered]@{}
+if (Test-Path -LiteralPath $manifestPath) {
+    $existing = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    foreach ($prop in $existing.PSObject.Properties) {
+        $manifest[$prop.Name] = [string]$prop.Value
+    }
 }
 
 if ($Mode -eq 'Collect') {
@@ -83,10 +96,6 @@ if ($Mode -eq 'Collect') {
     }
 
     $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    exit 0
-}
-
-if ($targets.Count -eq 0) {
     exit 0
 }
 
