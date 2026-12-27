@@ -1,0 +1,303 @@
+<Window
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+    xmlns:reimaginedLauncher1="clr-namespace:ReimaginedLauncher.Utilities.ViewModels"
+    xmlns:local="clr-namespace:ReimaginedLauncher"
+    mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+    x:Class="ReimaginedLauncher.MainWindow"
+    x:DataType="reimaginedLauncher1:NexusUserViewModel"
+    Title="D2R Reimagined Launcher"
+    MinWidth="960"
+    MinHeight="640"
+>
+    <Window.Styles>
+        <materialIcons:MaterialIconStyles />
+        <Style Selector="NotificationCard">
+            <!-- ~50px wider than the Fluent default (400) so long messages aren't cut off. -->
+            <Setter Property="MinWidth" Value="450" />
+            <Setter Property="MaxWidth" Value="450" />
+        </Style>
+        <Style Selector="NotificationCard TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="TextTrimming" Value="None" />
+        </Style>
+    </Window.Styles>
+    <LayoutTransformControl x:Name="RootScaleControl">
+        <Grid x:Name="RootGrid"
+              Margin="16"
+              ColumnSpacing="14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0"
+                    Classes="panel"
+                    Padding="16">
+            <Grid RowDefinitions="*,Auto" RowSpacing="18">
+                <DockPanel Grid.Row="0" LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="Navigation"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource GoldBrush}"
+                               Margin="0,0,0,6" />
+                    <ListBox x:Name="NavigationList"
+                             Classes="nav-list"
+                             SelectionChanged="OnNavigationSelectionChanged">
+                        <ListBoxItem x:Name="NewsAnnouncementsNavItem" Tag="NewsAnnouncements" Content="News &amp; Announcements" />
+                        <ListBoxItem x:Name="PatchNotesNavItem" Tag="PatchNotes" Content="Patch Notes" />
+                        <ListBoxItem x:Name="LaunchNavItem" Tag="Launch" HorizontalContentAlignment="Stretch">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0"
+                                           Text="Launch"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="1"
+                                        Classes="os-accent"
+                                        Padding="8,2"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="Start Game"
+                                        Click="OnLaunchNavPlayClicked">
+                                    <materialIcons:MaterialIcon Kind="Play"
+                                                                Width="16"
+                                                                Height="16" />
+                                </Button>
+                            </Grid>
+                        </ListBoxItem>
+                        <ListBoxItem x:Name="UpdateNavItem" Tag="Update" HorizontalContentAlignment="Stretch">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Grid.Column="0"
+                                           Text="Install/Update"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="1"
+                                        x:Name="UpdateNavWarningBadge"
+                                        Width="32"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="D2R Reimagined is not detected in this install directory. Open Install/Update to install the mod."
+                                        IsVisible="False">
+                                    <materialIcons:MaterialIcon x:Name="UpdateNavWarningIcon"
+                                                                Kind="AlertCircle"
+                                                                Foreground="{StaticResource DangerTextBrush}"
+                                                                Width="18"
+                                                                Height="18"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                        </ListBoxItem>
+                        <ListBoxItem x:Name="BackupsNavItem" Tag="Backups" Content="Backups" />
+                        <ListBoxItem x:Name="SettingsNavItem" Tag="Settings" Content="Settings" />
+                        <ListBoxItem x:Name="ModTweaksNavItem" Tag="ModTweaks" Content="Mod Tweaks" />
+                        <ListBoxItem x:Name="PluginsNavItem" Tag="Plugins" Content="Mod Add-ons" />
+                    </ListBox>
+                </DockPanel>
+
+                <StackPanel Grid.Row="1"
+                            Spacing="10">
+                    <Button Content="Exit Launcher" Click="OnExitLauncherClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <TextBlock x:Name="LauncherVersionTextBlock"
+                               Classes="muted"
+                               HorizontalAlignment="Center"
+                               Cursor="Hand"
+                               ToolTip.Tip="Click to check for a launcher update"
+                               PointerPressed="OnLauncherVersionClicked" />
+                    <Grid ColumnDefinitions="*,*"
+                          RowDefinitions="*,*"
+                          ColumnSpacing="8"
+                          RowSpacing="8">
+                        <Button Grid.Row="0"
+                                Grid.Column="0"
+                                Classes="link-button"
+                                Content="{materialIcons:MaterialIconTextExt Text=Website, Kind=OpenInNew, IconPlacement=Right}"
+                                Name="WebsiteButton"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Click="OnVisitWebsiteClicked" />
+                        <Button Grid.Row="0"
+                                Grid.Column="1"
+                                Classes="link-button"
+                                Content="{materialIcons:MaterialIconTextExt Text=Wiki, Kind=OpenInNew, IconPlacement=Right}"
+                                Name="WikiButton"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Click="OnVisitWebsiteClicked" />
+                        <Button Grid.Row="1"
+                                Grid.Column="0"
+                                Classes="link-button"
+                                Content="{materialIcons:MaterialIconTextExt Text=Nexus, Kind=OpenInNew, IconPlacement=Right}"
+                                Name="NexusButton"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Click="OnVisitWebsiteClicked" />
+                        <Button Grid.Row="1"
+                                Grid.Column="1"
+                                Classes="link-button"
+                                Content="{materialIcons:MaterialIconTextExt Text=Discord, Kind=OpenInNew, IconPlacement=Right}"
+                                Name="DiscordButton"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Click="OnVisitWebsiteClicked" />
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+            <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="14">
+                <StackPanel Grid.Row="0" Spacing="14">
+                    <Border x:Name="UpdateBanner"
+                            IsVisible="False"
+                            Classes="warning-banner"
+                            Padding="20,12">
+                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <materialIcons:MaterialIcon Kind="Update"
+                                                            Foreground="{StaticResource GoldBrush}"
+                                                            Width="24"
+                                                            Height="24"
+                                                            VerticalAlignment="Center" />
+                                <TextBlock x:Name="UpdateBannerText"
+                                           Text="A new launcher update is ready to install."
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           FontSize="15" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    x:Name="LauncherRestartButton"
+                                    Classes="accent"
+                                    Content="Restart &amp; Update"
+                                    MinHeight="0"
+                                    Height="36"
+                                    Padding="16,0"
+                                    VerticalAlignment="Center"
+                                    VerticalContentAlignment="Center"
+                                    Click="OnLauncherRestartClicked" />
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="LauncherStatusToolbar" Classes="panel"
+                            Padding="14,8" MinHeight="54">
+                        <Grid ColumnDefinitions="*,Auto"
+                              ColumnSpacing="16">
+
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="3" VerticalAlignment="Center">
+                                    <Image x:Name="LogoImage" Width="36" Height="36" Stretch="Uniform" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock x:Name="VersionTextBlock" VerticalAlignment="Center"
+                                                   FontFamily="Georgia"
+                                                   FontSize="18"
+                                                   FontWeight="Bold" />
+                                        <TextBlock x:Name="VersionNotDetectedTextBlock" VerticalAlignment="Center"
+                                                   Text="Version Not Detected"
+                                                   FontFamily="Georgia"
+                                                   FontSize="18"
+                                                   FontWeight="Bold"
+                                                   Foreground="{StaticResource DangerTextBrush}"
+                                                   IsVisible="False" />
+                                        <TextBlock x:Name="UpdateAvailableTextBlock"
+                                                   FontFamily="Georgia"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource GoldBrush}"
+                                                   VerticalAlignment="Center"
+                                                   IsVisible="False" />
+                                    </StackPanel>
+                                </WrapPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        Spacing="8"
+                                        VerticalAlignment="Center">
+                                <Button Classes="link-button"
+                                        Content="{materialIcons:MaterialIconExt Kind=History}"
+                                        ToolTip.Tip="Session Log"
+                                        VerticalAlignment="Center">
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight">
+                                            <Border Width="400" MaxHeight="500" Padding="12">
+                                                <Grid RowDefinitions="Auto,*">
+                                                    <TextBlock Grid.Row="0" Text="Session Log" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" Foreground="{StaticResource GoldBrush}"/>
+                                                    <ScrollViewer Grid.Row="1">
+                                                        <ItemsControl ItemsSource="{Binding SessionLog.Entries}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border BorderBrush="#333" BorderThickness="0,0,0,1" Padding="0,8">
+                                                                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                                                                            <materialIcons:MaterialIcon Grid.Row="0" Grid.Column="0"
+                                                                                                        Kind="{Binding Type, Converter={StaticResource LogTypeToIconConverter}}"
+                                                                                                        Foreground="{Binding Type, Converter={StaticResource LogTypeToBrushConverter}}"
+                                                                                                        Width="16" Height="16" Margin="0,2,8,0" VerticalAlignment="Top"/>
+                                                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" FontSize="13"/>
+                                                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Timestamp, StringFormat=\{0:HH:mm:ss\}}" Classes="muted" FontSize="11" Margin="0,4,0,0"/>
+                                                                        </Grid>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </ScrollViewer>
+                                                </Grid>
+                                            </Border>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+
+                                <Grid VerticalAlignment="Center">
+                                    <Button x:Name="ReimaginedSignInButton"
+                                            Classes="accent"
+                                            Content="Sign in to Reimagined"
+                                            Click="OnReimaginedSignInClicked"
+                                            VerticalAlignment="Center" />
+                                    <Button x:Name="ReimaginedUserMenuButton"
+                                            Classes="link-button"
+                                            Click="OnUserMenuClick"
+                                            VerticalAlignment="Center"
+                                            FontWeight="Bold"
+                                            IsVisible="False">
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Sign out of Reimagined" Click="OnReimaginedLogoutClicked"/>
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </Grid>
+
+                                <Grid VerticalAlignment="Center">
+                                    <Button Classes="link-button"
+                                            Content="Login with Nexus Mods"
+                                            Click="OnNexusLoginClicked"
+                                            IsVisible="{Binding IsLoggedIn, Converter={StaticResource InverseBooleanConverter}}"
+                                            VerticalAlignment="Center" />
+                                    <Button x:Name="UserMenuButton"
+                                            Classes="link-button"
+                                            Content="{Binding Name}"
+                                            Click="OnUserMenuClick"
+                                            VerticalAlignment="Center"
+                                            FontWeight="Bold"
+                                            IsVisible="{Binding IsLoggedIn}">
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Logout of Nexus Mods" Click="OnLogoutClicked"/>
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <Border Grid.Row="1"
+                        Background="Transparent"
+                        Padding="0">
+                    <ContentControl x:Name="ContentArea"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch" />
+                </Border>
+            </Grid>
+        </Grid>
+    </LayoutTransformControl>
+
+</Window>
