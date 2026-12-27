@@ -159,7 +159,7 @@ public sealed class LadderBundleDownloaderTests : IDisposable
     [Fact]
     public async Task NonRangeDownloadRefreshesIdleTimeoutWhileDataArrives()
     {
-        using var client = new HttpClient(new SlowNonRangeHandler(Payload, TimeSpan.FromMilliseconds(150)))
+        using var client = new HttpClient(new SlowNonRangeHandler(Payload, TimeSpan.FromSeconds(1)))
         {
             BaseAddress = new Uri("https://api.example.com/"),
             Timeout = Timeout.InfiniteTimeSpan
@@ -167,7 +167,7 @@ public sealed class LadderBundleDownloaderTests : IDisposable
         var downloader = new LadderBundleDownloader(client)
         {
             RetryDelay = TimeSpan.Zero,
-            RequestTimeout = TimeSpan.FromMilliseconds(600)
+            RequestTimeout = TimeSpan.FromSeconds(5)
         };
 
         await downloader.DownloadToFileAsync("bundle/download", Payload.Length, Hash, CachePath, null, CancellationToken.None);
@@ -191,10 +191,16 @@ public sealed class LadderBundleDownloaderTests : IDisposable
     private sealed class PacedStream(byte[] payload, TimeSpan delayPerChunk, int chunkSize) : Stream
     {
         private int _offset;
+        private int _nextDelayOffset;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
         {
             if (_offset >= payload.Length) return 0;
-            await Task.Delay(delayPerChunk, token);
+            // Reads are capped by the caller's buffer, so pace by offset rather than by read.
+            if (_offset >= _nextDelayOffset)
+            {
+                await Task.Delay(delayPerChunk, token);
+                _nextDelayOffset += chunkSize;
+            }
             var count = Math.Min(Math.Min(chunkSize, buffer.Length), payload.Length - _offset);
             payload.AsMemory(_offset, count).CopyTo(buffer);
             _offset += count;
