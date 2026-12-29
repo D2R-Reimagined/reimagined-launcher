@@ -116,6 +116,43 @@ public partial class LaunchView
         await StartLocalRigAsync();
     }
 
+#if DEBUG
+    // Navigation makes a new view; the one that started the rig keeps its state.
+    private static LaunchView? _localRigOwner;
+
+    /// <summary>Answers <see cref="LocalRigCommand"/>, for tools that start the rig without its button.</summary>
+    internal LocalRigReport RunLocalRigAction(LocalRigAction action)
+    {
+        var owner = _localRigOwner ?? this;
+        switch (action)
+        {
+            case LocalRigAction.Start when !owner._localRigBusy:
+                if (LocalRigBlocker(MainWindow.Settings.CurrentProfile) is { } blocker) return LocalRigReport.Blocked(blocker);
+                _ = StartLocalRigAsync();
+                owner = this;
+                break;
+            case LocalRigAction.Stop when owner is { _localRigBusy: true, _localRigServer.Count: > 0 }:
+                owner.SetLocalRigStatus("Stopping the local test...");
+                LocalD2rdsRigService.Stop(owner._localRigClient.Concat(owner._localRigServer));
+                break;
+        }
+        return LocalRigReport.From(owner._localRigBusy, owner._isLaunching, owner._localRigStatus);
+    }
+
+    private string? LocalRigBlocker(InstallationProfile profile)
+    {
+        if (!OperatingSystem.IsWindows() || profile.Type == InstallationType.D2RMM)
+            return "The local test needs a D2R installation on Windows.";
+        if (!LocalD2rdsRigService.IsStaff(_launcherAuthenticationService.CurrentUser))
+            return "Sign in to the launcher with a staff account.";
+        if (profile.LaunchExperience != LaunchExperience.Online)
+            return "Choose the Online experience in the launcher.";
+        if (_isLaunching || MainWindow.IsInstallInProgress || MainWindow.IsGameRunning())
+            return "Close the game (and any server) first.";
+        return LocalD2rdsRigService.Problem(profile.InstallDirectory, MainWindow.Settings.LocalRigLoader);
+    }
+#endif
+
     private async Task StartLocalRigAsync()
     {
         var profile = MainWindow.Settings.CurrentProfile;
@@ -134,6 +171,9 @@ public partial class LaunchView
 
         _localRigBusy = true;
         _isLaunching = true;
+#if DEBUG
+        _localRigOwner = this;
+#endif
         _localRigServer = [];
         _localRigClient = [];
         GameSessionToken? gameToken = null;
