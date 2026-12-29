@@ -11,7 +11,10 @@ public partial class MainWindow
     internal Task<string> HandleLocalRigActionAsync(LocalRigAction action)
         => Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            var view = ContentArea.Content as LaunchView ?? new LaunchView();
+            var view = ContentArea.Content as LaunchView ?? LaunchView.LocalRigOwner;
+            if (view is null && action != LocalRigAction.Start)
+                return LocalRigReport.From(busy: false, launching: false, status: null).ToJson();
+            view ??= new LaunchView();
             if (action == LocalRigAction.Start && view.CanStartLocalRig)
             {
                 if (!NavigationList.IsEnabled)

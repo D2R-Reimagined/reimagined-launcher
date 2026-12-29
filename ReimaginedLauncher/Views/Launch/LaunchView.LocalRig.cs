@@ -133,6 +133,8 @@ public partial class LaunchView
     // Navigation makes a new view; the one that started the rig keeps its state.
     private static LaunchView? _localRigOwner;
 
+    internal static LaunchView? LocalRigOwner => _localRigOwner;
+
     internal bool CanStartLocalRig => !(_localRigOwner ?? this)._localRigBusy
                                       && LocalRigBlocker(MainWindow.Settings.CurrentProfile) is null;
 
@@ -256,9 +258,13 @@ public partial class LaunchView
             while (!_localRigStopRequested && !await LocalD2rdsRigService.IsServerUpAsync(http))
             {
                 if (DateTime.UtcNow > serverDeadline)
+                {
+                    _localRigServer = LocalD2rdsRigService.GameProcessIds();
+                    _localRigServer.ExceptWith(beforeServer);
                     throw new TimeoutException(rlOnly
                         ? "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\rl\\logs\\d2rds.log."
                         : "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\d2rloader\\logs\\d2rds.log.");
+                }
                 await Task.Delay(1000);
             }
             _localRigServer = LocalD2rdsRigService.GameProcessIds();
