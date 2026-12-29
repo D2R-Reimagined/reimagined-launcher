@@ -25,13 +25,42 @@ internal sealed class LauncherInstance : IDisposable
 
     internal LauncherInstance(string identity)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..32];
-        _pipeName = "D2RReimagined-" + hash;
+        _pipeName = PipeName(identity);
         _mutex = new Mutex(false, (OperatingSystem.IsWindows() ? "Local\\" : "") + _pipeName);
         try { IsPrimary = _mutex.WaitOne(0); }
         catch (AbandonedMutexException) { IsPrimary = true; }
         if (IsPrimary) _listener = ListenAsync();
     }
+
+    private static string PipeName(string identity)
+        => "D2RReimagined-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..32];
+
+#if DEBUG
+    private Func<LocalRigAction, Task<string>>? _localRigHandler;
+
+    internal void SetLocalRigHandler(Func<LocalRigAction, Task<string>> handler) => Volatile.Write(ref _localRigHandler, handler);
+
+    /// <summary>Asks the running launcher; null when none answers.</summary>
+    internal static async Task<string?> SendLocalRigActionAsync(string identity, LocalRigAction action, TimeSpan timeout)
+    {
+        using var limit = new CancellationTokenSource(timeout);
+        try
+        {
+            await using var pipe = new NamedPipeClientStream(".", PipeName(identity), PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await pipe.ConnectAsync(limit.Token).ConfigureAwait(false);
+            await pipe.ReadExactlyAsync(new byte[4], limit.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(new[] { (byte)action }, limit.Token).ConfigureAwait(false);
+            using var reader = new StreamReader(pipe, Encoding.UTF8);
+            var answer = await reader.ReadToEndAsync(limit.Token).ConfigureAwait(false);
+            return answer.Length == 0 ? null : answer;
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException)
+        {
+            return null;
+        }
+    }
+#endif
 
     internal void SetActivationHandler(Action activate)
     {
@@ -59,6 +88,25 @@ internal sealed class LauncherInstance : IDisposable
                 await pipe.WriteAsync(BitConverter.GetBytes(Environment.ProcessId), request.Token).ConfigureAwait(false);
                 var command = new byte[1];
                 await pipe.ReadExactlyAsync(command, request.Token).ConfigureAwait(false);
+#if DEBUG
+                if (Enum.IsDefined((LocalRigAction)command[0]))
+                {
+                    string answer;
+                    try
+                    {
+                        answer = Volatile.Read(ref _localRigHandler) is { } handler
+                            ? await handler((LocalRigAction)command[0]).WaitAsync(request.Token).ConfigureAwait(false)
+                            : LocalRigReport.Blocked("The launcher is still starting.").ToJson();
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        LaunchDiagnostics.LogException("local d2rds rig command failed", exception);
+                        answer = new LocalRigReport("failed", exception.Message).ToJson();
+                    }
+                    await pipe.WriteAsync(Encoding.UTF8.GetBytes(answer), request.Token).ConfigureAwait(false);
+                    continue;
+                }
+#endif
                 if (command[0] != 1) continue;
                 Action? activate;
                 lock (_activationGate)

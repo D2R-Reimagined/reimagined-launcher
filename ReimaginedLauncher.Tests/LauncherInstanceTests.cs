@@ -47,6 +47,59 @@ public sealed class LauncherInstanceTests
         Assert.True(preview.IsPrimary);
     }
 
+    [Fact]
+    public void LocalRigActionReachesTheOwnerWithoutActivatingIt()
+    {
+        var identity = Guid.NewGuid().ToString();
+        using var owner = new LauncherInstance(identity);
+        var activations = 0;
+        owner.SetActivationHandler(() => Interlocked.Increment(ref activations));
+        Assert.Contains("still starting", SendLocalRigAction(identity, LocalRigAction.Status));
+
+        var received = new List<LocalRigAction>();
+        owner.SetLocalRigHandler(action =>
+        {
+            received.Add(action);
+            return Task.FromResult(new LocalRigReport("running", "Läuft").ToJson());
+        });
+        Assert.Equal(new LocalRigReport("running", "Läuft").ToJson(), SendLocalRigAction(identity, LocalRigAction.Start));
+        SendLocalRigAction(identity, LocalRigAction.Stop);
+        Assert.Equal([LocalRigAction.Start, LocalRigAction.Stop], received);
+        Assert.Equal(0, activations);
+        NotifyFromOtherThread(identity);
+        Assert.Equal(1, activations);
+    }
+
+    [Fact]
+    public void FailingLocalRigHandlerAnswersFailedAndKeepsListening()
+    {
+        var identity = Guid.NewGuid().ToString();
+        using var owner = new LauncherInstance(identity);
+        owner.SetLocalRigHandler(_ => throw new AggregateException("not stopped"));
+        Assert.Contains("\"failed\"", SendLocalRigAction(identity, LocalRigAction.Stop));
+
+        owner.SetLocalRigHandler(_ => Task.FromResult(new LocalRigReport("idle", "").ToJson()));
+        Assert.Contains("\"idle\"", SendLocalRigAction(identity, LocalRigAction.Status));
+    }
+
+    [Fact]
+    public async Task LocalRigActionWithoutALauncherAnswersNothing()
+        => Assert.Null(await LauncherInstance.SendLocalRigActionAsync(
+            Guid.NewGuid().ToString(), LocalRigAction.Start, TimeSpan.FromMilliseconds(300)));
+
+    [Theory]
+    [InlineData(true, true, "Starting the local d2rds (its console opens)...", "starting")]
+    [InlineData(true, false, "Running on Test ladder", "running")]
+    [InlineData(false, false, "Failed: no server", "failed")]
+    [InlineData(false, false, "Local test ended; the server was stopped.", "idle")]
+    [InlineData(false, false, null, "idle")]
+    public void LocalRigReportNamesTheState(bool busy, bool launching, string? status, string expected)
+        => Assert.Equal(expected, LocalRigReport.From(busy, launching, status).State);
+
+    // Blocks: the owner's mutex must be released on the thread that took it.
+    private static string? SendLocalRigAction(string identity, LocalRigAction action)
+        => LauncherInstance.SendLocalRigActionAsync(identity, action, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+
     private static void NotifyFromOtherThread(string identity)
     {
         Exception? failure = null;

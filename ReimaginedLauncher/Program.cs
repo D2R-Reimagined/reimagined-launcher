@@ -37,6 +37,13 @@ class Program
             }
             return;
         }
+#if DEBUG
+        if (args.Length > 0 && args[0] == LocalRigCommand.Argument)
+        {
+            Environment.ExitCode = LocalRigCommand.Run(args);
+            return;
+        }
+#endif
         VelopackApp.Build().SetAutoApplyOnStartup(!LauncherUpdateService.IsPreviewBuild).Run();
 
         using var instance = new LauncherInstance(LauncherInstance.DefaultIdentity);

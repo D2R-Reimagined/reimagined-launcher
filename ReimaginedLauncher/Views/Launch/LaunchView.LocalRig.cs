@@ -24,6 +24,7 @@ public partial class LaunchView
     private static readonly TimeSpan LocalRigClientStartTimeout = TimeSpan.FromMinutes(1);
 
     private bool _localRigBusy;          // preparing or running
+    private bool _localRigStopRequested;
     private HashSet<int> _localRigServer = [];
     private HashSet<int> _localRigClient = [];
     private string? _localRigStatus;
@@ -108,13 +109,66 @@ public partial class LaunchView
         if (_localRigBusy)
         {
             if (_localRigServer.Count == 0) return;
-            SetLocalRigStatus("Stopping the local test...");
-            LocalD2rdsRigService.Stop(_localRigClient.Concat(_localRigServer));
+            StopLocalRig();
             return;
         }
 
         await StartLocalRigAsync();
     }
+
+    // Processes not seen yet are stopped by StartLocalRigAsync or WatchLocalRigAsync.
+    private void StopLocalRig()
+    {
+        _localRigStopRequested = true;
+        SetLocalRigStatus("Stopping the local test...");
+        LocalD2rdsRigService.Stop(_localRigClient.Concat(_localRigServer));
+    }
+
+    private void ThrowIfLocalRigStopRequested()
+    {
+        if (_localRigStopRequested) throw new OperationCanceledException();
+    }
+
+#if DEBUG
+    // Navigation makes a new view; the one that started the rig keeps its state.
+    private static LaunchView? _localRigOwner;
+
+    internal static LaunchView? LocalRigOwner => _localRigOwner;
+
+    internal bool CanStartLocalRig => !(_localRigOwner ?? this)._localRigBusy
+                                      && LocalRigBlocker(MainWindow.Settings.CurrentProfile) is null;
+
+    /// <summary>Answers <see cref="LocalRigCommand"/>, for tools that start the rig without its button.</summary>
+    internal LocalRigReport RunLocalRigAction(LocalRigAction action)
+    {
+        var owner = _localRigOwner ?? this;
+        switch (action)
+        {
+            case LocalRigAction.Start when !owner._localRigBusy:
+                if (LocalRigBlocker(MainWindow.Settings.CurrentProfile) is { } blocker) return LocalRigReport.Blocked(blocker);
+                _ = StartLocalRigAsync();
+                owner = this;
+                break;
+            case LocalRigAction.Stop when owner._localRigBusy:
+                owner.StopLocalRig();
+                break;
+        }
+        return LocalRigReport.From(owner._localRigBusy, owner._isLaunching, owner._localRigStatus);
+    }
+
+    private string? LocalRigBlocker(InstallationProfile profile)
+    {
+        if (!OperatingSystem.IsWindows() || profile.Type == InstallationType.D2RMM)
+            return "The local test needs a D2R installation on Windows.";
+        if (!LocalD2rdsRigService.IsStaff(_launcherAuthenticationService.CurrentUser))
+            return "Sign in to the launcher with a staff account.";
+        if (profile.LaunchExperience != LaunchExperience.Online)
+            return "Choose the Online experience in the launcher.";
+        if (_isLaunching || MainWindow.IsInstallInProgress || MainWindow.IsGameRunning())
+            return "Close the game (and any server) first.";
+        return LocalD2rdsRigService.Problem(profile.InstallDirectory, MainWindow.Settings.LocalRigLoader);
+    }
+#endif
 
     private async Task StartLocalRigAsync()
     {
@@ -133,7 +187,11 @@ public partial class LaunchView
         }
 
         _localRigBusy = true;
+        _localRigStopRequested = false;
         _isLaunching = true;
+#if DEBUG
+        _localRigOwner = this;
+#endif
         _localRigServer = [];
         _localRigClient = [];
         GameSessionToken? gameToken = null;
@@ -192,20 +250,26 @@ public partial class LaunchView
             if (saves.DirectoryPath is null)
                 throw new InvalidOperationException(saves.ErrorMessage ?? "The ladder save folder could not be prepared.");
 
+            ThrowIfLocalRigStopRequested();
             SetLocalRigStatus("Starting the local d2rds (its console opens)...");
             var beforeServer = LocalD2rdsRigService.GameProcessIds();
             using (Process.Start(LocalD2rdsRigService.ServerStartInfo(install!, loader))) { }
             var serverDeadline = DateTime.UtcNow + LocalRigServerStartTimeout;
-            while (!await LocalD2rdsRigService.IsServerUpAsync(http))
+            while (!_localRigStopRequested && !await LocalD2rdsRigService.IsServerUpAsync(http))
             {
                 if (DateTime.UtcNow > serverDeadline)
+                {
+                    _localRigServer = LocalD2rdsRigService.GameProcessIds();
+                    _localRigServer.ExceptWith(beforeServer);
                     throw new TimeoutException(rlOnly
                         ? "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\rl\\logs\\d2rds.log."
                         : "The local d2rds did not come up within 3 minutes; see mods\\ReimaginedLadder\\d2rloader\\logs\\d2rds.log.");
+                }
                 await Task.Delay(1000);
             }
             _localRigServer = LocalD2rdsRigService.GameProcessIds();
             _localRigServer.ExceptWith(beforeServer);
+            ThrowIfLocalRigStopRequested();
 
             SetLocalRigStatus("Server up; starting the game...");
             var statusSessionId = Guid.NewGuid().ToString("N");
@@ -239,6 +303,7 @@ public partial class LaunchView
                     gameToken.AccessToken, gameToken.ExpiresAtUtc, session.LaunchTicket, statusSessionId, cosmeticSnapshot)))
                 throw new InvalidOperationException("The session file could not be written.");
 
+            ThrowIfLocalRigStopRequested();
             var beforeClient = LocalD2rdsRigService.GameProcessIds();
             var clientStart = loader == LocalRigLoader.ReimaginedLoader
                 ? LocalD2rdsRigService.ReimaginedClientStartInfo(install!, rigProfile)
@@ -251,6 +316,11 @@ public partial class LaunchView
                 ? $"Running on {session.LadderName} (Reimagined Loader): Multiplayer opens the Battle.net lobby; Create Game makes the game on your local server. Closing the game stops the server."
                 : $"Running on {session.LadderName}: Multiplayer > Host makes the game on your local server. Closing the game stops the server.");
             _ = WatchLocalRigAsync(install!, beforeClient, gameToken);
+        }
+        catch (OperationCanceledException) when (_localRigStopRequested)
+        {
+            LocalD2rdsRigService.Stop(_localRigServer);
+            SetLocalRigStatus("Local test stopped before the game started.");
         }
         catch (Exception exception)
         {
@@ -290,8 +360,9 @@ public partial class LaunchView
                 var running = LocalD2rdsRigService.GameProcessIds();
                 var client = running.Where(id => !beforeClient.Contains(id) && !_localRigServer.Contains(id)).ToHashSet();
                 _localRigClient.UnionWith(client);
+                if (_localRigStopRequested) LocalD2rdsRigService.Stop(client);
                 if (client.Count > 0) continue;
-                if (_localRigClient.Count == 0 && DateTime.UtcNow - started < LocalRigClientStartTimeout) continue;
+                if (!_localRigStopRequested && _localRigClient.Count == 0 && DateTime.UtcNow - started < LocalRigClientStartTimeout) continue;
                 break;
             }
         }

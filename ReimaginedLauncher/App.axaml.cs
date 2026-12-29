@@ -19,6 +19,9 @@ public partial class App : Application
             var window = new MainWindow();
             desktop.MainWindow = window;
             Program.Instance?.SetActivationHandler(window.RestoreFromTray);
+#if DEBUG
+            Program.Instance?.SetLocalRigHandler(window.HandleLocalRigActionAsync);
+#endif
         }
 
         base.OnFrameworkInitializationCompleted();
