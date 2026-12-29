@@ -55,12 +55,15 @@ internal static class LadderToNormalCopyService
         "d2rl-server-saves.dll",
         "d2rl-lobby-bridge.dll",
         "d2rl-d2rds.dll",
-        "d2rl-ruffneckk-bnet-simulation.dll"
+        "d2rl-ruffneckk-bnet-simulation.dll",
+        "bnet-simulation.rlplugin.dll"
     };
 
+    private const string MapResetWarning = "Generates a fresh offline map every time a new game starts unless unchecked.";
     private static readonly Dictionary<string, string> WarningPluginNotes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["d2rl-ruffneckk-force-map-reset.dll"] = "Generates a fresh offline map every time a new game starts unless unchecked.",
+        ["d2rl-ruffneckk-force-map-reset.dll"] = MapResetWarning,
+        ["force-map-reset.rlplugin.dll"] = MapResetWarning,
         ["d2rl-ladder-droprates.dll"] = "Applies Ladder drop-rate rebalancing to Non-Ladder games unless unchecked."
     };
 
