@@ -91,9 +91,18 @@ internal sealed class LauncherInstance : IDisposable
 #if DEBUG
                 if (Enum.IsDefined((LocalRigAction)command[0]))
                 {
-                    var answer = Volatile.Read(ref _localRigHandler) is { } handler
-                        ? await handler((LocalRigAction)command[0]).WaitAsync(request.Token).ConfigureAwait(false)
-                        : LocalRigReport.Blocked("The launcher is still starting.").ToJson();
+                    string answer;
+                    try
+                    {
+                        answer = Volatile.Read(ref _localRigHandler) is { } handler
+                            ? await handler((LocalRigAction)command[0]).WaitAsync(request.Token).ConfigureAwait(false)
+                            : LocalRigReport.Blocked("The launcher is still starting.").ToJson();
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        LaunchDiagnostics.LogException("local d2rds rig command failed", exception);
+                        answer = new LocalRigReport("failed", exception.Message).ToJson();
+                    }
                     await pipe.WriteAsync(Encoding.UTF8.GetBytes(answer), request.Token).ConfigureAwait(false);
                     continue;
                 }

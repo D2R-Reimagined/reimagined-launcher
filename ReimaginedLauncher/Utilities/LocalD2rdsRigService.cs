@@ -650,7 +650,7 @@ public static class LocalD2rdsRigService
                 process.Kill(entireProcessTree: true);
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
-                                                  or System.ComponentModel.Win32Exception)
+                                                  or System.ComponentModel.Win32Exception or AggregateException)
             {
             }
         }

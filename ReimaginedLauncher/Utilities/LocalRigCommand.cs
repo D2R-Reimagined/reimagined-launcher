@@ -33,6 +33,7 @@ internal sealed record LocalRigReport(string State, string Message)
 /// <summary>
 /// Debug builds only: <c>ReimaginedLauncher.exe --local-rig status|start|stop</c> asks the launcher
 /// that is already open and prints a <see cref="LocalRigReport"/>. Start returns at once; poll status.
+/// The launcher is a Windows GUI app: redirect or pipe its output and wait for the process to read the report and exit code.
 /// </summary>
 internal static class LocalRigCommand
 {

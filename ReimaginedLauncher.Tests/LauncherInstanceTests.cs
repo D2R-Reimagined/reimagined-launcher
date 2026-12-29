@@ -71,6 +71,18 @@ public sealed class LauncherInstanceTests
     }
 
     [Fact]
+    public void FailingLocalRigHandlerAnswersFailedAndKeepsListening()
+    {
+        var identity = Guid.NewGuid().ToString();
+        using var owner = new LauncherInstance(identity);
+        owner.SetLocalRigHandler(_ => throw new AggregateException("not stopped"));
+        Assert.Contains("\"failed\"", SendLocalRigAction(identity, LocalRigAction.Stop));
+
+        owner.SetLocalRigHandler(_ => Task.FromResult(new LocalRigReport("idle", "").ToJson()));
+        Assert.Contains("\"idle\"", SendLocalRigAction(identity, LocalRigAction.Status));
+    }
+
+    [Fact]
     public async Task LocalRigActionWithoutALauncherAnswersNothing()
         => Assert.Null(await LauncherInstance.SendLocalRigActionAsync(
             Guid.NewGuid().ToString(), LocalRigAction.Start, TimeSpan.FromMilliseconds(300)));

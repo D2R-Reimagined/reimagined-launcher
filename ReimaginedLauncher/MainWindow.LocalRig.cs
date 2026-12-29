@@ -8,15 +8,21 @@ namespace ReimaginedLauncher;
 
 public partial class MainWindow
 {
-    internal async Task<string> HandleLocalRigActionAsync(LocalRigAction action)
-    {
-        if (action == LocalRigAction.Start)
+    internal Task<string> HandleLocalRigActionAsync(LocalRigAction action)
+        => Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            var onLaunchPage = await Dispatcher.UIThread.InvokeAsync(() => ContentArea.Content is LaunchView);
-            if (!onLaunchPage) await NavigateToLaunchViewAsync();
-        }
-        return await Dispatcher.UIThread.InvokeAsync(() =>
-            (ContentArea.Content as LaunchView ?? new LaunchView()).RunLocalRigAction(action).ToJson());
-    }
+            var view = ContentArea.Content as LaunchView ?? new LaunchView();
+            if (action == LocalRigAction.Start && view.CanStartLocalRig)
+            {
+                if (!NavigationList.IsEnabled)
+                    return LocalRigReport.Blocked("Wait for the launcher to finish its current operation.").ToJson();
+                if (ContentArea.Content is not LaunchView)
+                {
+                    await NavigateToLaunchViewAsync();
+                    view = ContentArea.Content as LaunchView ?? view;
+                }
+            }
+            return view.RunLocalRigAction(action).ToJson();
+        });
 }
 #endif
