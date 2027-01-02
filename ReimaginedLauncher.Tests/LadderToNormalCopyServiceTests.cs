@@ -47,6 +47,8 @@ public class LadderToNormalCopyServiceTests : IDisposable
         WriteLadderPlugin("d2rl-d2rds.dll", "d2rds");
         WriteLadderPlugin("d2rl-ruffneckk-bnet-simulation.dll", "bnet-sim");
         WriteLadderPlugin("d2rl-ruffneckk-force-map-reset.dll", "force-map");
+        WriteFile(Path.Combine(_ladderModRoot, "rl", "plugins", "bnet-simulation.rlplugin.dll"), "native scaling");
+        WriteFile(Path.Combine(_ladderModRoot, "rl", "plugins", "force-map-reset.rlplugin.dll"), "native reset");
         WriteLadderPlugin("d2rl-ladder-droprates.dll", "droprates");
         WriteLadderPlugin("d2rl-maps.dll", "maps");
         WriteLadderPlugin("ignored.dll.disabled", "ignored");
@@ -71,9 +73,13 @@ public class LadderToNormalCopyServiceTests : IDisposable
         Assert.False(byFile["Plugin:d2rl-lobby-bridge.dll"].DefaultEnabled);
         Assert.False(byFile["Plugin:d2rl-d2rds.dll"].DefaultEnabled);
         Assert.False(byFile["Plugin:d2rl-ruffneckk-bnet-simulation.dll"].DefaultEnabled);
+        Assert.False(byFile["Plugin:bnet-simulation.rlplugin.dll"].DefaultEnabled);
 
         Assert.True(byFile["Plugin:d2rl-ruffneckk-force-map-reset.dll"].DefaultEnabled);
         Assert.False(string.IsNullOrWhiteSpace(byFile["Plugin:d2rl-ruffneckk-force-map-reset.dll"].WarningNote));
+        Assert.True(byFile["Plugin:force-map-reset.rlplugin.dll"].DefaultEnabled);
+        Assert.Equal(byFile["Plugin:d2rl-ruffneckk-force-map-reset.dll"].WarningNote,
+            byFile["Plugin:force-map-reset.rlplugin.dll"].WarningNote);
 
         Assert.True(byFile["Plugin:d2rl-ladder-droprates.dll"].DefaultEnabled);
         Assert.False(string.IsNullOrWhiteSpace(byFile["Plugin:d2rl-ladder-droprates.dll"].WarningNote));
