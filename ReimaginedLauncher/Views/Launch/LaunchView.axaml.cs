@@ -1369,6 +1369,7 @@ public partial class LaunchView : UserControl
 
     private int _ladderPolicyGeneration;
     private static readonly TimeSpan LobbyPreferenceBudget = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RegionPreferenceBudget = TimeSpan.FromSeconds(5);
     private int _ladderRegionsGeneration;
     private Guid? _ladderRegionsLadderId;
     private IReadOnlyList<LobbyRegionResponse> _ladderRegions = [];
@@ -1629,6 +1630,27 @@ public partial class LaunchView : UserControl
     /// The lobby preference handed to the plugin. Bounded so it never holds the
     /// launch up for long, and any failure just leaves both values empty.
     /// </summary>
+    /// <summary>
+    /// A Reimagined Loader game creates its games through the Battle.net lobby, which has
+    /// no place for the player's regions, so the API is told them before it starts. Never
+    /// stops a launch: without them the lobby still finds a server, only perhaps a far one.
+    /// </summary>
+    private async Task SendRegionPreferenceAsync(Guid ladderId, IReadOnlyList<string> regionIds, string accessToken)
+    {
+        // None means the regions could not be read; the ones from the last launch are better than that.
+        if (regionIds.Count == 0) return;
+        try
+        {
+            using var budget = new CancellationTokenSource(RegionPreferenceBudget);
+            if (!await _apiHttpClient.SetLobbyRegionPreferenceAsync(ladderId, regionIds, accessToken, budget.Token))
+                LaunchDiagnostics.Log("Lobby regions not sent: the API does not take them yet.");
+        }
+        catch (Exception exception)
+        {
+            LaunchDiagnostics.Log($"Lobby regions could not be sent: {exception.Message}");
+        }
+    }
+
     private async Task<(IReadOnlyList<string> RegionIds, string ServerId)> ResolveLobbyPreferenceAsync(LadderResponse ladder)
     {
         try
@@ -3914,6 +3936,8 @@ public partial class LaunchView : UserControl
 
             var statusSessionId = Guid.NewGuid().ToString("N");
             var lobbyPreference = await ResolveLobbyPreferenceAsync(ladder);
+            if (ladder.LoaderType == LadderLoaderType.ReimaginedLoader)
+                await SendRegionPreferenceAsync(ladder.Id, lobbyPreference.RegionIds, accessToken);
             var settings = new ServerSavesLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority),
                 gameToken.AccessToken,

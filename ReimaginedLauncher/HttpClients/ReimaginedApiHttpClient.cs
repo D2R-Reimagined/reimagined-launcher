@@ -140,6 +140,28 @@ public sealed partial class ReimaginedApiHttpClient
         return await response.Content.ReadFromJsonAsync<List<LobbyRegionResponse>>(JsonOptions, timeout.Token) ?? [];
     }
 
+    /// <summary>
+    /// Tells the lobby which regions to create this player's games in, closest first.
+    /// False when the API is too old to take them.
+    /// </summary>
+    public async Task<bool> SetLobbyRegionPreferenceAsync(
+        Guid ladderId,
+        IReadOnlyList<string> regionIds,
+        string accessToken,
+        CancellationToken cancellationToken = default)
+    {
+        using var timeout = CreateRequestTimeout(cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"lobby/ladders/{ladderId}/region-preference")
+        {
+            Content = JsonContent.Create(new { region_ids = regionIds })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await _httpClient.SendAsync(request, timeout.Token);
+        if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed) return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
     /// <summary>Null when the caller is not signed in as an admin.</summary>
     public async Task<IReadOnlyList<LobbyAdminServerResponse>?> GetLobbyAdminServersAsync(
         Guid ladderId,
