@@ -1369,6 +1369,7 @@ public partial class LaunchView : UserControl
 
     private int _ladderPolicyGeneration;
     private static readonly TimeSpan LobbyPreferenceBudget = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RegionPreferenceBudget = TimeSpan.FromSeconds(5);
     private int _ladderRegionsGeneration;
     private Guid? _ladderRegionsLadderId;
     private IReadOnlyList<LobbyRegionResponse> _ladderRegions = [];
@@ -1626,10 +1627,35 @@ public partial class LaunchView : UserControl
     }
 
     /// <summary>
-    /// The lobby preference handed to the plugin. Bounded so it never holds the
-    /// launch up for long, and any failure just leaves both values empty.
+    /// A Reimagined Loader game creates its games through the Battle.net lobby, which has
+    /// no place for the player's regions, so the API is told them before it starts. Never
+    /// stops a launch: without them the lobby still finds a server, only perhaps a far one.
     /// </summary>
-    private async Task<(IReadOnlyList<string> RegionIds, string ServerId)> ResolveLobbyPreferenceAsync(LadderResponse ladder)
+    private async Task SendRegionPreferenceAsync(Guid ladderId, IReadOnlyList<string> regionIds, string accessToken)
+    {
+        // An empty list would clear the last launch's preference.
+        if (regionIds.Count == 0)
+        {
+            LaunchDiagnostics.Log("Lobby regions not sent: no selected or measured regions available.");
+            return;
+        }
+        try
+        {
+            using var budget = new CancellationTokenSource(RegionPreferenceBudget);
+            if (await _apiHttpClient.SetLobbyRegionPreferenceAsync(ladderId, regionIds, accessToken, budget.Token))
+                LaunchDiagnostics.Log($"Lobby regions sent to the API: [{string.Join(",", regionIds)}].");
+            else
+                LaunchDiagnostics.Log("Lobby regions not sent: the API does not take them yet.");
+        }
+        catch (Exception exception)
+        {
+            LaunchDiagnostics.Log($"Lobby regions could not be sent: {exception.Message}");
+        }
+    }
+
+    /// <summary>Resolves the plugin and API preferences within the launch time budget.</summary>
+    private async Task<(IReadOnlyList<string> RegionIds, IReadOnlyList<string> ApiRegionIds, string ServerId)>
+        ResolveLobbyPreferenceAsync(LadderResponse ladder)
     {
         try
         {
@@ -1640,6 +1666,7 @@ public partial class LaunchView : UserControl
                 : LoadLobbyAdminServersAsync(ladder.Id, budget.Token);
 
             IReadOnlyList<string> regionIds = [];
+            IReadOnlyList<string> apiRegionIds = [];
             try
             {
                 var regions = _ladderRegionsLadderId == ladder.Id
@@ -1657,8 +1684,7 @@ public partial class LaunchView : UserControl
                         pings = RegionPingService.Shared.GetLastKnown(regions);
                     }
 
-                    var selected = LobbyRegionSelection.Effective(regions, pings, GetStoredLadderRegions(ladder.Id));
-                    regionIds = LobbyRegionSelection.OrderForLaunch(selected, regions, pings);
+                    (regionIds, apiRegionIds) = LobbyRegionSelection.ForLaunch(regions, pings, GetStoredLadderRegions(ladder.Id));
                 }
             }
             catch (Exception exception)
@@ -1677,13 +1703,13 @@ public partial class LaunchView : UserControl
                 LaunchDiagnostics.Log("Lobby admin servers did not answer in time; the server pin is skipped.");
             }
 
-            LaunchDiagnostics.Log($"Lobby preference: regions [{string.Join(",", regionIds)}], server \"{serverId}\".");
-            return (regionIds, serverId);
+            LaunchDiagnostics.Log($"Lobby plugin preference: regions [{string.Join(",", regionIds)}], server \"{serverId}\".");
+            return (regionIds, apiRegionIds, serverId);
         }
         catch (Exception exception)
         {
             LaunchDiagnostics.LogException("Failed to resolve the lobby region preference", exception);
-            return ([], string.Empty);
+            return ([], [], string.Empty);
         }
     }
 
@@ -3914,6 +3940,8 @@ public partial class LaunchView : UserControl
 
             var statusSessionId = Guid.NewGuid().ToString("N");
             var lobbyPreference = await ResolveLobbyPreferenceAsync(ladder);
+            if (ladder.LoaderType == LadderLoaderType.ReimaginedLoader)
+                await SendRegionPreferenceAsync(ladder.Id, lobbyPreference.ApiRegionIds, accessToken);
             var settings = new ServerSavesLaunchSettings(
                 _apiHttpClient.BaseAddress.GetLeftPart(UriPartial.Authority),
                 gameToken.AccessToken,

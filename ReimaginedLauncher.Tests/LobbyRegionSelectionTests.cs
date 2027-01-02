@@ -35,6 +35,35 @@ public sealed class LobbyRegionSelectionTests
     }
 
     [Fact]
+    public void AutomaticLaunchKeepsUnmeasuredFallbacksOutOfTheApiPreference()
+    {
+        var pings = new Dictionary<string, double?> { ["ap-south"] = null };
+
+        var none = LobbyRegionSelection.ForLaunch(Regions, pings, null);
+        Assert.Equal(["ap-south", "eu-west"], none.PluginIds);
+        Assert.Empty(none.ApiIds);
+
+        pings["na-west"] = 40;
+        var one = LobbyRegionSelection.ForLaunch(Regions, pings, ["gone"]);
+        Assert.Equal(["na-west", "ap-south"], one.PluginIds);
+        Assert.Equal(["na-west"], one.ApiIds);
+
+        pings["na-east"] = 20;
+        Assert.Equal(["na-east", "na-west"], LobbyRegionSelection.ForLaunch(Regions, pings, null).ApiIds);
+    }
+
+    [Fact]
+    public void ExplicitLaunchKeepsSelectedRegionsWithoutPingsForBothDestinations()
+    {
+        var pings = new Dictionary<string, double?> { ["na-west"] = null };
+
+        var launch = LobbyRegionSelection.ForLaunch(Regions, pings, ["na-west", "gone", "eu-west"]);
+
+        Assert.Equal(["eu-west", "na-west"], launch.PluginIds);
+        Assert.Equal(launch.PluginIds, launch.ApiIds);
+    }
+
+    [Fact]
     public void AutomaticNeverPicksAnOfflineRegion()
     {
         LobbyRegionResponse[] regions =

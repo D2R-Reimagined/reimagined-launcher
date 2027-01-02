@@ -65,6 +65,18 @@ public static class LobbyRegionSelection
         return next.Count == 0 ? null : next;
     }
 
+    public static (IReadOnlyList<string> PluginIds, IReadOnlyList<string> ApiIds) ForLaunch(
+        IReadOnlyList<LobbyRegionResponse> regions,
+        IReadOnlyDictionary<string, double?> pings,
+        IReadOnlyCollection<string>? explicitSelection)
+    {
+        var custom = IsCustom(regions, explicitSelection);
+        var selected = custom ? explicitSelection! : Automatic(regions, pings);
+        var ordered = OrderForLaunch(selected, regions, pings);
+        // Only the plugin uses alphabetical fallbacks for automatic selection.
+        return (ordered, custom ? ordered : ordered.Where(id => PingOf(pings, id) is not null).ToArray());
+    }
+
     /// <summary>Closest first; regions without a ping go last, by name.</summary>
     public static IReadOnlyList<string> OrderForLaunch(
         IEnumerable<string> selectedIds,
