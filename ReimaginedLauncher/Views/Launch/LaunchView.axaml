@@ -154,6 +154,13 @@
                     <Button x:Name="HeroChangePathButton" Content="(Change)" Click="OnHeroChangePathClick" Grid.Column="1" Padding="5,2" FontSize="11" Classes="hero-link" VerticalAlignment="Center"/>
                   </Grid>
                   <TextBlock x:Name="BackupOnLaunchSummary" Classes="muted" FontSize="11" HorizontalAlignment="Center"/>
+                  <SplitButton x:Name="CrashZipButton" Content="Create crash ZIP" Click="OnCrashZipClick"
+                               HorizontalAlignment="Center" FontSize="12" Padding="8,3"
+                               ToolTip.Tip="Save the latest Reimagined Loader dump and matching logs locally. Use the arrow to choose a crash. Memory can contain private data. Nothing is uploaded.">
+                    <SplitButton.Flyout>
+                      <MenuFlyout Opening="OnCrashMenuOpening"/>
+                    </SplitButton.Flyout>
+                  </SplitButton>
                   <TextBlock x:Name="BackupIntervalSummary" Classes="muted" FontSize="11" IsVisible="False"/>
                 </StackPanel>
               </Border>

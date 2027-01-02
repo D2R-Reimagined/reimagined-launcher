@@ -24,6 +24,14 @@ Source code for the mod can be found here: [https://github.com/D2R-Reimagined/d2
 * Modify sounds of the game. Such as removing aura sounds
 * Launcher Auto-Update
 
+## Sharing a Reimagined Loader crash
+
+After a crash, open **Launch**, select the installation and play mode you used, and click **Create crash ZIP**. The launcher opens the output folder. On Windows it selects the new ZIP in `%LOCALAPPDATA%\ReimaginedLauncher\CrashReports`.
+
+The button uses the newest dump for that mode or one whose mode could not be determined, whichever is newer. Use the arrow to pick a specific crash by local time, mode and process ID. If the runtime log is missing, check the time for entries marked **Unknown mode**.
+
+The ZIP contains the minidump, available matching core and runtime logs, and a summary listing any missing logs. The launcher filters common credential lines from the logs. **The dump contains unfiltered process memory and may include private information.** Nothing is uploaded automatically. Share the ZIP privately with trusted support only.
+
 ## D2RLoader support
 
 On Windows, place `D2RLoader.exe` beside `D2R.exe` and select **Online** on the Launch page. The launcher starts D2RLoader directly with `-mod Reimagined -txt`; it does not route the Online experience through Battle.net. Use D2RLoader's TCP/IP option in-game to host or join.

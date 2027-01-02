@@ -358,6 +358,7 @@ public partial class LaunchView : UserControl
 
         var isOnlineExperience = profile.LaunchExperience == LaunchExperience.Online;
         var isLadderExperience = profile.LaunchExperience == LaunchExperience.Ladder;
+        CrashZipButton.IsVisible = profile.Type != InstallationType.D2RMM;
         var ladderAvailable = HasAvailableLadder;
         var isReimaginedSignedIn = _launcherAuthenticationService.IsSignedIn;
 
@@ -2452,6 +2453,66 @@ public partial class LaunchView : UserControl
             : [];
     }
 
+    private void OnCrashMenuOpening(object? sender, EventArgs e)
+    {
+        if (sender is not MenuFlyout menu) return;
+        menu.Items.Clear();
+        try
+        {
+            foreach (var crash in CrashReportService.Find(MainWindow.Settings.CurrentProfile.InstallDirectory))
+            {
+                var item = new MenuItem { Header = crash.Description };
+                item.Click += async (_, _) => await ExportCrashAsync(crash);
+                menu.Items.Add(item);
+            }
+
+            if (menu.Items.Count == 0)
+                menu.Items.Add(new MenuItem { Header = "No Reimagined Loader dumps found", IsEnabled = false });
+        }
+        catch (Exception exception)
+        {
+            menu.Items.Add(new MenuItem { Header = exception.Message, IsEnabled = false });
+        }
+    }
+
+    private async void OnCrashZipClick(object? sender, RoutedEventArgs e) => await ExportCrashAsync(null);
+
+    private async Task ExportCrashAsync(LoaderCrash? selected)
+    {
+        if (!CrashZipButton.IsEnabled) return;
+        CrashZipButton.IsEnabled = false;
+        try
+        {
+            var profile = MainWindow.Settings.CurrentProfile;
+            var root = profile.InstallDirectory;
+            var experience = profile.LaunchExperience;
+            var crash = selected ?? await Task.Run(() => CrashReportService.Latest(root, experience));
+            if (crash == null)
+            {
+                Notifications.SendNotification("No Reimagined Loader dump found for this mode. Use the arrow to see all crashes.", "Warning");
+                return;
+            }
+
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ReimaginedLauncher", "CrashReports");
+            var zip = await Task.Run(() => CrashReportService.Export(crash, folder));
+            var missing = crash.Core == null || crash.Runtime == null;
+            var note = missing ? "Some logs were unavailable. " : string.Empty;
+            Notifications.SendNotification(
+                $"Saved {Path.GetFileName(zip)} ({crash.Description}). {note}Memory may contain private data. Share only with trusted support.",
+                missing ? "Warning" : "Success");
+            OpenFolder(folder, zip);
+        }
+        catch (Exception exception)
+        {
+            Notifications.SendNotification($"Could not create crash ZIP: {exception.Message}", "Error");
+        }
+        finally
+        {
+            CrashZipButton.IsEnabled = true;
+        }
+    }
+
     private void OnOpenLoaderFolderClick(object? sender, RoutedEventArgs e)
     {
         var preferred = _loaderInventory?.PreferredGlobalRoot;
@@ -2469,7 +2530,7 @@ public partial class LaunchView : UserControl
                 : Path.GetDirectoryName(legacy));
     }
 
-    private static void OpenFolder(string? path)
+    private static void OpenFolder(string? path, string? selectFile = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
@@ -2484,7 +2545,15 @@ public partial class LaunchView : UserControl
                     ? new ProcessStartInfo("open") { UseShellExecute = false }
                     : new ProcessStartInfo("xdg-open") { UseShellExecute = false };
 
-            startInfo.ArgumentList.Add(path);
+            if (OperatingSystem.IsWindows() && selectFile != null)
+            {
+                startInfo.ArgumentList.Add("/select,");
+                startInfo.ArgumentList.Add(selectFile);
+            }
+            else
+            {
+                startInfo.ArgumentList.Add(path);
+            }
             Process.Start(startInfo);
         }
         catch (Exception ex)
