@@ -1634,11 +1634,17 @@ public partial class LaunchView : UserControl
     private async Task SendRegionPreferenceAsync(Guid ladderId, IReadOnlyList<string> regionIds, string accessToken)
     {
         // An empty list would clear the last launch's preference.
-        if (regionIds.Count == 0) return;
+        if (regionIds.Count == 0)
+        {
+            LaunchDiagnostics.Log("Lobby regions not sent: no selected or measured regions available.");
+            return;
+        }
         try
         {
             using var budget = new CancellationTokenSource(RegionPreferenceBudget);
-            if (!await _apiHttpClient.SetLobbyRegionPreferenceAsync(ladderId, regionIds, accessToken, budget.Token))
+            if (await _apiHttpClient.SetLobbyRegionPreferenceAsync(ladderId, regionIds, accessToken, budget.Token))
+                LaunchDiagnostics.Log($"Lobby regions sent to the API: [{string.Join(",", regionIds)}].");
+            else
                 LaunchDiagnostics.Log("Lobby regions not sent: the API does not take them yet.");
         }
         catch (Exception exception)
@@ -1697,7 +1703,7 @@ public partial class LaunchView : UserControl
                 LaunchDiagnostics.Log("Lobby admin servers did not answer in time; the server pin is skipped.");
             }
 
-            LaunchDiagnostics.Log($"Lobby preference: regions [{string.Join(",", regionIds)}], server \"{serverId}\".");
+            LaunchDiagnostics.Log($"Lobby plugin preference: regions [{string.Join(",", regionIds)}], server \"{serverId}\".");
             return (regionIds, apiRegionIds, serverId);
         }
         catch (Exception exception)
